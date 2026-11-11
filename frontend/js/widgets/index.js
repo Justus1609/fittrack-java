@@ -81,8 +81,8 @@ export const WIDGET_DEFS = {
       const l = d.load;
       if (!l || l.ratio == null) return noData('Noch keine Trainingslast.', 'Trainings eintragen oder importieren');
       return html`
-        <div class="row-between" style="align-items:flex-end">
-          <div class="stat-value">${num(l.ratio, 2)}<span class="unit">akut : chronisch</span></div>
+        <div class="row-between" style="align-items:flex-start">
+          <div><div class="stat-value">${num(l.ratio, 2)}</div><div class="tiny muted">7 Tage zu 28 Tagen</div></div>
           ${explainButton('load')}
         </div>
         ${status(LOAD_LEVEL[l.status.level] ?? 'warning', l.status.label)}

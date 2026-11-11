@@ -280,6 +280,13 @@ export async function bodyPage({ query: q }) {
             : emptyState({ iconName: 'heart', title: 'Noch nicht berechenbar', text: fitness.hint, action: html`<button type="button" class="btn btn-primary" data-add-metric="vo2max">${icon('plus', 'icon icon-sm')} VO2max eintragen</button>` })}
         </section>
 
+        <section class="card">
+          <div class="card-header"><div><h3>Body-Mass-Index</h3><div class="sub">Gewicht im Verhältnis zur Größe</div></div></div>
+          <div class="stat-value">${num(body.bmi, 1)}</div>
+          <div class="small muted mt-4">${bmiCat} (WHO) · ${num(body.weightKg, 1)} kg bei ${body.heightCm} cm</div>
+          <p class="tiny muted mt-12">Der BMI unterscheidet nicht zwischen Muskeln und Fett. Bei viel Muskelmasse ist der Körperfettanteil aussagekräftiger.</p>
+        </section>
+
         <section class="card span-2">
           <div class="card-header"><div><h2>Zusammenhänge in deinen Daten</h2><div class="sub">Automatisch gefunden in den letzten ${insights.days} Tagen – nur mit genug Datenpunkten</div></div>${icon('sparkles')}</div>
           ${insights.insights.length ? html`<div class="insights">${insights.insights.map((i) => html`
@@ -302,7 +309,7 @@ export async function bodyPage({ query: q }) {
         })}
         <p class="small muted mt-8">${load.status.text}</p></div>
 
-        <section class="card">
+        <section class="card span-2">
           <div class="card-header"><div><h3>Deine Pulszonen</h3><div class="sub">${zones.method === 'karvonen' ? `Karvonen mit Ruhepuls ${zones.restingHr} bpm` : 'Anteil der maximalen Herzfrequenz (kein Ruhepuls)'} · HFmax ${zones.hrMax} bpm</div></div>${explainButton('zones')}</div>
           <table class="table"><thead><tr><th>Zone</th><th>Bereich</th><th class="num">Puls</th></tr></thead><tbody>
             ${zones.zones.map((z) => html`<tr><td><strong>${z.zone}</strong></td><td>${z.name}</td><td class="num tabular">${z.from}–${z.to} bpm</td></tr>`)}
@@ -310,12 +317,7 @@ export async function bodyPage({ query: q }) {
           <p class="tiny muted mt-8">Die Zonen stehen auch an jeder Einheit deines Trainingsplans. HFmax ist eine Schätzung nach Alter (${zones.age} Jahre); ein Leistungstest ist genauer.</p>
         </section>
 
-        <section class="card">
-          <div class="card-header"><div><h3>Body-Mass-Index</h3><div class="sub">Gewicht im Verhältnis zur Größe</div></div></div>
-          <div class="stat-value">${num(body.bmi, 1)}</div>
-          <div class="small muted mt-4">${bmiCat} (WHO) · ${num(body.weightKg, 1)} kg bei ${body.heightCm} cm</div>
-          <p class="tiny muted mt-12">Der BMI unterscheidet nicht zwischen Muskeln und Fett. Bei viel Muskelmasse ist der Körperfettanteil aussagekräftiger.</p>
-        </section>
+
       </div>`);
 
     const tk = tokens();
