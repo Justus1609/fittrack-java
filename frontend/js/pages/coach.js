@@ -3,17 +3,19 @@
  * Der Verlauf liegt nur im Arbeitsspeicher (kein localStorage), weil er Gesundheitsdaten enthält.
  */
 import { $, escapeHtml, html, raw, render } from '../lib/dom.js';
-import { streamPost } from '../lib/api.js';
+import { api, streamPost } from '../lib/api.js';
 import { num } from '../lib/format.js';
 import { loadAiStatus } from '../lib/state.js';
 import { mountPage, pageHeader } from '../ui/layout.js';
 import { loadingBlock, meter, status } from '../ui/components.js';
-import { toastError } from '../ui/feedback.js';
+import { busy, toast, toastError } from '../ui/feedback.js';
+import { state } from '../lib/state.js';
 import { icon } from '../ui/icons.js';
 import { todayISO } from '../../shared/dates.js';
 
 const SUGGESTIONS = [
   'Wie viel kann ich heute trainieren?',
+  'Kann ich mein nächstes Training um einen Tag verschieben?',
   'Wie hat sich mein Gewicht im letzten Monat entwickelt?',
   'Habe ich diese Woche genug Eiweiß gegessen?',
   'Wie läuft mein Trainingsplan?',
@@ -95,12 +97,22 @@ export async function coachPage() {
         <button type="submit" class="btn btn-primary btn-icon" aria-label="Senden" data-send>${icon('arrow-right')}</button>
         <button type="button" class="btn btn-icon" aria-label="Antwort stoppen" data-stop hidden>${icon('x')}</button>
       </form>
-      <p class="tiny muted coach-foot">Der Coach liest nur deine eigenen Daten, kann nichts ändern und ersetzt keine ärztliche Beratung.</p>
+      <p class="tiny muted coach-foot">Der Coach liest nur deine eigenen Daten und ändert nichts selbst – Vorschläge führst du per Klick aus. Er ersetzt keine ärztliche Beratung.</p>
     </section>`);
 
   const log = $('[data-log]', page);
   const form = $('[data-form]', page);
   const input = $('[data-q]', page);
+
+  /** Bestätigungskarte für einen Vorschlag des Coaches (F11). Ausgeführt wird erst nach dem Klick. */
+  const proposalCard = (p, msgIndex, i) => html`<div class="proposal ${p.state ? `proposal-${p.state}` : ''}">
+    <div class="row" style="gap:8px">${icon(p.state === 'done' ? 'check-circle' : 'sparkles', 'icon icon-sm')}<strong>${p.title}</strong></div>
+    ${p.reason ? html`<p class="small muted">${p.reason}</p>` : ''}
+    ${p.state === 'done' ? html`<span class="small text-good">Erledigt</span>`
+      : p.state === 'dismissed' ? html`<span class="small muted">Verworfen</span>`
+      : html`<div class="row"><button type="button" class="btn btn-sm btn-primary" data-confirm-proposal="${msgIndex}:${i}">${p.confirmLabel ?? 'Bestätigen'}</button>
+        <button type="button" class="btn btn-sm btn-ghost" data-dismiss-proposal="${msgIndex}:${i}">Nein, danke</button></div>`}
+  </div>`;
 
   function renderLog(pending) {
     if (!conversation.length) {
@@ -111,8 +123,9 @@ export async function coachPage() {
       </div>`);
       return;
     }
-    render(log, html`${conversation.map((m) => html`
-      <div class="msg msg-${m.role}">${m.role === 'assistant' ? renderMarkdown(m.content) : html`<p>${m.content}</p>`}</div>`)}
+    render(log, html`${conversation.map((m, mi) => html`
+      <div class="msg msg-${m.role}">${m.role === 'assistant' ? renderMarkdown(m.content) : html`<p>${m.content}</p>`}
+        ${m.proposals?.length ? html`<div class="proposals">${m.proposals.map((p, i) => proposalCard(p, mi, i))}</div>` : ''}</div>`)}
       ${pending ? html`<div class="msg msg-assistant" data-pending>
         <div data-answer></div>
         <div class="msg-status" data-status><span class="spinner" aria-hidden="true"></span><span>Denkt nach …</span></div>
@@ -136,11 +149,15 @@ export async function coachPage() {
     setBusy(true);
     controller = new AbortController();
     let answer = '';
+    const proposals = [];
     const answerEl = () => $('[data-answer]', log);
     const statusEl = () => $('[data-status]', log);
     try {
-      await streamPost('/ai/chat', { today: todayISO(), messages: conversation.slice(-12) }, (e) => {
-        if (e.type === 'status') {
+      const history = conversation.slice(-12).map((m) => ({ role: m.role, content: m.content }));
+      await streamPost('/ai/chat', { today: todayISO(), messages: history }, (e) => {
+        if (e.type === 'proposal') {
+          proposals.push(e.proposal);
+        } else if (e.type === 'status') {
           const el = statusEl();
           if (el) {
             el.hidden = false; // kann nach Zwischentext erneut erscheinen (weitere Daten werden gelesen)
@@ -155,7 +172,7 @@ export async function coachPage() {
           render($('[data-tokens]', page), tokenInfo(e.tokens));
         }
       }, { signal: controller.signal });
-      conversation.push({ role: 'assistant', content: answer || 'Ich habe darauf keine Antwort gefunden.' });
+      conversation.push({ role: 'assistant', content: answer || 'Ich habe darauf keine Antwort gefunden.', proposals });
     } catch (err) {
       if (err.name === 'AbortError') {
         conversation.push({ role: 'assistant', content: answer ? `${answer} …` : '(abgebrochen)' });
@@ -186,7 +203,31 @@ export async function coachPage() {
     input.style.height = '';
     input.style.height = `${Math.min(160, input.scrollHeight)}px`;
   });
-  page.addEventListener('click', (e) => {
+  page.addEventListener('click', async (e) => {
+    const confirmBtn = e.target.closest('[data-confirm-proposal]');
+    const dismissBtn = e.target.closest('[data-dismiss-proposal]');
+    if (confirmBtn || dismissBtn) {
+      const [mi, i] = (confirmBtn ?? dismissBtn).dataset[confirmBtn ? 'confirmProposal' : 'dismissProposal'].split(':').map(Number);
+      const proposal = conversation[mi]?.proposals?.[i];
+      if (!proposal) return;
+      if (dismissBtn) {
+        proposal.state = 'dismissed';
+        renderLog(false);
+        return;
+      }
+      await busy(confirmBtn, async () => {
+        try {
+          // Die normale API mit der normalen Prüfung – der Coach selbst schreibt nie in die Datenbank
+          const { method, path, body } = proposal.request;
+          await api(path, { method, body });
+          proposal.state = 'done';
+          state.zones = null; // z. B. neuer Ruhepuls
+          toast('Erledigt.', 'success');
+        } catch (err) { toastError(err); }
+      });
+      renderLog(false);
+      return;
+    }
     const suggestion = e.target.closest('[data-suggest]');
     if (suggestion) ask(suggestion.dataset.suggest);
     if (e.target.closest('[data-stop]')) controller?.abort();

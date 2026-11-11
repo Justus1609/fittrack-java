@@ -1,6 +1,7 @@
 /** Dialoge rund um Training: Einheit ansehen/abhaken/bearbeiten, eigener Plan, Training eintragen, Export. */
 import { $, formValues, html, render } from '../lib/dom.js';
-import { apiUrl, del, patch, post, query } from '../lib/api.js';
+import { apiUrl, del, get, patch, post, query } from '../lib/api.js';
+import { state } from '../lib/state.js';
 import { dateLong, duration, num } from '../lib/format.js';
 import { navigate } from '../lib/router.js';
 import { busy, confirmDialog, openModal, showFormError, toast, toastError } from '../ui/feedback.js';
@@ -69,8 +70,23 @@ export function openAddSessionModal(plan, { date, onSaved } = {}) {
 }
 
 /** Detailansicht einer Einheit mit Abhaken, Bearbeiten und Löschen. */
+/** Persönliche Pulszonen (F6) einmal pro Anmeldung laden (state.zones wird beim Abmelden geleert). */
+export function loadZones() {
+  state.zones ??= get('/analytics/zones').catch(() => null);
+  return state.zones;
+}
+export function zoneRange(zones, label) {
+  if (!zones || !label) return null;
+  const nums = [...String(label).matchAll(/Z([1-5])/g)].map((m) => Number(m[1]));
+  if (!nums.length) return null;
+  const from = zones.zones[Math.min(...nums) - 1].from;
+  const to = zones.zones[Math.max(...nums) - 1].to;
+  return `${from}–${to} bpm`;
+}
+
 export function openSessionModal(session, { onChanged } = {}) {
   let current = session;
+  let zones = null;
   const modal = openModal({ title: session.title, subtitle: dateLong(session.date), content: '', wide: true });
   const { body, close } = modal;
 
@@ -84,13 +100,13 @@ export function openSessionModal(session, { onChanged } = {}) {
         <div class="row wrap" style="gap:8px">
           <span class="badge">${sportLabel(s.sport)}</span>
           <span class="badge">${icon('clock', 'icon icon-sm')}${sessionMeta(s)}</span>
-          ${INTENSITIES[s.intensity] ? html`<span class="badge">${INTENSITIES[s.intensity].zone}</span>` : ''}
+          ${INTENSITIES[s.intensity] ? html`<span class="badge" title="Persönliche Pulszone">${icon('heart', 'icon icon-sm')}${INTENSITIES[s.intensity].zone}${zoneRange(zones, INTENSITIES[s.intensity].zone) ? ` = ${zoneRange(zones, INTENSITIES[s.intensity].zone)}` : ''}</span>` : ''}
           ${s.kcalEstimate ? html`<span class="badge">${icon('flame', 'icon icon-sm')}ca. ${num(s.kcalEstimate)} kcal</span>` : ''}
           ${st ? status(st[0], st[1]) : ''}
         </div>
         ${s.description ? html`<p>${s.description}</p>` : ''}
         ${s.steps?.length ? html`<div><h3 class="small muted" style="margin-bottom:8px">Ablauf</h3>
-          <ol class="steps-list">${s.steps.map((st2) => html`<li><span>${st2.label}${st2.intensity ? html` <span class="muted">· ${st2.intensity}</span>` : ''}</span><span class="dur">${st2.durationMin ? duration(st2.durationMin) : ''}</span></li>`)}</ol></div>` : ''}
+          <ol class="steps-list">${s.steps.map((st2) => html`<li><span>${st2.label}${st2.intensity ? html` <span class="muted">· ${st2.intensity}${zoneRange(zones, st2.intensity) ? ` (${zoneRange(zones, st2.intensity)})` : ''}</span>` : ''}</span><span class="dur">${st2.durationMin ? duration(st2.durationMin) : ''}</span></li>`)}</ol></div>` : ''}
         ${s.status === 'done' && s.actual ? html`<div class="card" style="padding:14px;background:var(--surface-2)">
           <div class="small"><strong>Absolviert:</strong> ${s.actual.durationMin ? duration(s.actual.durationMin) : duration(s.durationMin)}
           ${s.actual.distanceKm ? ` · ${num(s.actual.distanceKm, 1)} km` : ''}${s.actual.feeling ? ` · Gefühl ${FEELINGS[s.actual.feeling - 1]}` : ''}${s.actual.source ? ` · aus ${s.actual.source}` : ''}</div>
@@ -198,6 +214,10 @@ export function openSessionModal(session, { onChanged } = {}) {
   });
 
   showDetails();
+  loadZones().then((z) => {
+    zones = z;
+    if (body.isConnected && !body.querySelector('form')) showDetails();
+  });
 }
 
 /** Eigenen, leeren Plan anlegen. */
@@ -283,6 +303,7 @@ export function openExportModal(plan) {
         <label class="choice-card"><input type="radio" name="mode" value="time"><span><span class="title">Mit Uhrzeit</span><br><span class="desc">Alle Einheiten zur selben Zeit, Dauer laut Plan.</span></span></label>
       </div>
       <div class="field"><label for="ex-time">Uhrzeit</label><input class="input" id="ex-time" name="time" type="time" value="18:00" style="max-width:160px"></div>
+      <div class="notice small">${icon('refresh', 'icon icon-sm')} Lieber automatisch aktuell? Im <a href="#/profile" data-close>Profil</a> gibt es ein <strong>Kalender-Abo</strong>: Dein Kalender übernimmt Änderungen am Plan dann von selbst.</div>
     </form>`,
     actions: html`<button class="btn" type="button" data-close>Abbrechen</button><button class="btn btn-primary" type="submit" form="export-form">${icon('download', 'icon icon-sm')} Herunterladen</button>`,
   });

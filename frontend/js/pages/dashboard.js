@@ -3,7 +3,7 @@
  * oder Pfeiltasten). Das Layout wird pro Nutzer im Backend gespeichert.
  */
 import { $, $$, html, render } from '../lib/dom.js';
-import { get, patch, put, query } from '../lib/api.js';
+import { get, patch, post, put, query } from '../lib/api.js';
 import { dateLong, firstName, greeting } from '../lib/format.js';
 import { state } from '../lib/state.js';
 import { navigate } from '../lib/router.js';
@@ -13,6 +13,8 @@ import { loadingBlock } from '../ui/components.js';
 import { busy, toast, toastError } from '../ui/feedback.js';
 import { icon } from '../ui/icons.js';
 import { WIDGET_DEFS } from '../widgets/index.js';
+import { bindExplain } from '../ui/explain.js';
+import { startTour, tourSeen } from '../ui/tour.js';
 import { todayISO } from '../../shared/dates.js';
 import { DEFAULT_DASHBOARD, WIDGETS } from '../../shared/constants.js';
 
@@ -161,6 +163,20 @@ export async function dashboardPage() {
       return;
     }
 
+    // Kurzmeldung von der KI formulieren lassen (F10)
+    const aiBtn = e.target.closest('[data-briefing-ai]');
+    if (aiBtn) {
+      e.stopPropagation();
+      await busy(aiBtn, async () => {
+        try {
+          const res = await post('/ai/briefing', { date: today });
+          data.briefing = res.briefing;
+          renderGrid();
+        } catch (err) { toastError(err); }
+      });
+      return;
+    }
+
     // Einheit direkt im Widget abhaken
     const complete = e.target.closest('[data-complete]');
     if (complete) {
@@ -219,6 +235,9 @@ export async function dashboardPage() {
     $$('.dragging, .drop-target', grid).forEach((w) => w.classList.remove('dragging', 'drop-target'));
   });
 
+  bindExplain(grid);
   await load();
+  // Rundgang beim ersten Login (F12); danach jederzeit im Profil startbar
+  if (state.user && !tourSeen(state.user.id)) startTour(state.user.id);
   return () => destroyCharts(grid);
 }

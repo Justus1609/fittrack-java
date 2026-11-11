@@ -8,6 +8,7 @@ import { currentTheme, toggleTheme } from '../lib/theme.js';
 import { destroyCharts } from './charts.js';
 import { icon } from './icons.js';
 import { toastError } from './feedback.js';
+import { clearOffline } from '../lib/offline.js';
 
 const NAV = [
   { key: 'dashboard', href: '#/dashboard', label: 'Dashboard', icon: 'dashboard' },
@@ -23,6 +24,7 @@ export async function logout() {
   } catch (err) {
     toastError(err);
   }
+  await clearOffline();
   resetState();
   navigate('/login');
 }

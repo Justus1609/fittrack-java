@@ -2,7 +2,7 @@
  * Ernährung: Tagebuch mit KCAL Battery, Wochenübersicht (Soll/Ist) und KI-Essensplan.
  * Nährwerte rechnet immer der Server aus der Lebensmitteldatenbank; der Browser zeigt nur eine Vorschau.
  */
-import { $, debounce, formValues, html, render } from '../lib/dom.js';
+import { $, debounce, downloadBlob, formValues, html, render } from '../lib/dom.js';
 import { del, get, patch, post, query, streamPost } from '../lib/api.js';
 import { dateLong, dateMedium, dateShort, num, relativeDay, signed, weekdayShort } from '../lib/format.js';
 import { loadAiStatus, loadNutritionMeta, state } from '../lib/state.js';
@@ -15,6 +15,7 @@ import {
 } from '../ui/components.js';
 import { busy, confirmDialog, openModal, showFormError, toast, toastError } from '../ui/feedback.js';
 import { icon } from '../ui/icons.js';
+import { bindExplain, explainButton } from '../ui/explain.js';
 import { addDays, startOfWeek, todayISO } from '../../shared/dates.js';
 import { ACTIVITY_LEVELS, MEALS, NUTRITION_GOALS } from '../../shared/constants.js';
 
@@ -34,13 +35,13 @@ const preview = (per100, grams) => ({
 
 // ====================================================================== Dialog: Lebensmittel hinzufügen
 function openFoodModal({ date, meal, sources, onSaved }) {
-  const modal = openModal({ title: `${MEALS[meal]} hinzufügen`, subtitle: relativeDay(date), content: '', wide: true });
+  const modal = openModal({ title: `${MEALS[meal]} hinzufügen`, subtitle: relativeDay(date), content: '', wide: true, onClose: () => stopCamera() });
   const { body } = modal;
   let mode = 'search';
   let selected = null;
 
   const modeTabs = () => html`<div class="segmented" role="tablist" style="margin-bottom:16px">
-    ${[['search', 'Suchen'], ['quick', 'Schnelleintrag'], ['custom', 'Eigenes Lebensmittel']].map(([k, l]) => html`<button type="button" role="tab" data-mode="${k}" aria-selected="${k === mode}">${l}</button>`)}
+    ${[['search', 'Suchen'], ['text', 'Freitext'], ['barcode', 'Barcode'], ['quick', 'Schnelleintrag'], ['custom', 'Eigenes']].map(([k, l]) => html`<button type="button" role="tab" data-mode="${k}" aria-selected="${k === mode}">${l}</button>`)}
   </div>`;
 
   const mealSelect = (id) => html`<div class="field"><label for="${id}">Mahlzeit</label><select class="select" id="${id}" name="meal">${Object.entries(MEALS).map(([k, v]) => html`<option value="${k}" ${k === meal ? 'selected' : ''}>${v}</option>`)}</select></div>`;
@@ -51,6 +52,7 @@ function openFoodModal({ date, meal, sources, onSaved }) {
     render(body, html`${modeTabs()}
       <div class="search-wrap">${icon('search')}<input class="input input-search" type="search" data-search placeholder="z. B. Haferflocken, Banane, Skyr" value="${initial}" aria-label="Lebensmittel suchen" autocomplete="off"></div>
       <ul class="food-results" data-results hidden></ul>
+      <div data-recent></div>
       <p class="tiny muted mt-8">Nährwerte pro 100 g. Quelle: ${sources?.usda?.configured
         ? 'FitTrack-Lebensmitteldatenbank (deutsch) und USDA FoodData Central (englisch, gemeinfrei).'
         : 'FitTrack-Lebensmitteldatenbank.'}</p>`);
@@ -81,13 +83,188 @@ function openFoodModal({ date, meal, sources, onSaved }) {
           ${foods.length ? '' : html`<li class="small muted" style="padding:12px 14px">Nichts gefunden${external.status === 'ok' && !external.translated ? ' – auch nicht bei USDA. Tipp: Englische Begriffe probieren (z. B. „oats“)' : ''}. Lege ein eigenes Lebensmittel an oder nutze den Schnelleintrag.</li>`}`);
       } catch (err) { toastError(err); }
     }, 300);
-    input.addEventListener('input', search);
+    input.addEventListener('input', () => {
+      $('[data-recent]', body).hidden = input.value.trim().length >= 2;
+      search();
+    });
     results.addEventListener('click', (e) => {
       const pick = e.target.closest('[data-pick]');
       if (pick) showAmount(foods[Number(pick.dataset.pick)]);
     });
+    // Zuletzt verwendet (F13): die häufigsten Lebensmittel der letzten 30 Tage, ein Klick + Bestätigen
+    const recentBox = $('[data-recent]', body);
+    let recent = [];
+    get('/nutrition/foods/recent').then(({ foods: list }) => {
+      recent = list;
+      if (!recent.length || !recentBox.isConnected) return;
+      render(recentBox, html`<div class="food-group mt-8">${icon('clock', 'icon icon-sm')}<span>Zuletzt verwendet</span></div>
+        <ul class="food-results">${recent.map((f, i) => html`<li><button type="button" data-recent-pick="${i}">
+          <span><span class="strong">${f.name}</span><br><span class="cat">${f.usage.count}× in 30 Tagen · zuletzt ${num(f.usage.lastGrams)} g</span></span>
+          <span class="small tabular">${num(preview(f.per100, f.usage.lastGrams).kcal)} kcal</span></button></li>`)}</ul>`);
+    }).catch(() => {});
+    recentBox.addEventListener('click', (e) => {
+      const pick = e.target.closest('[data-recent-pick]');
+      if (pick) showAmount(recent[Number(pick.dataset.recentPick)]);
+    });
     input.focus();
     if (initial) search();
+  }
+
+  // ---------------------------------------------------------- Freitext, optional gesprochen (F2)
+  function showText() {
+    mode = 'text';
+    const Speech = window.SpeechRecognition ?? window.webkitSpeechRecognition;
+    render(body, html`${modeTabs()}
+      <form class="form" id="text-form">
+        <div class="field"><label for="tf-text">Was hast du gegessen?</label>
+          <div class="textarea-mic">
+            <textarea class="textarea" id="tf-text" name="text" rows="3" maxlength="500" required placeholder="z. B. Zwei Eier, eine Scheibe Vollkornbrot und 200 g Skyr"></textarea>
+            ${Speech ? html`<button type="button" class="btn btn-icon btn-sm" data-mic aria-label="Spracheingabe" title="Spracheingabe">${icon('mic', 'icon icon-sm')}</button>` : ''}
+          </div>
+          <span class="hint">FitTrack ordnet die Lebensmittel zu und zeigt dir eine Vorschau. Gespeichert wird erst nach deiner Bestätigung.</span></div>
+        <div data-error></div>
+        <div class="row" style="justify-content:flex-end"><button type="submit" class="btn btn-primary">${icon('sparkles', 'icon icon-sm')} Erkennen</button></div>
+      </form>
+      <div data-parsed class="mt-16"></div>`);
+    const form = $('#text-form', body);
+    form.text.focus();
+    if (Speech) {
+      const mic = $('[data-mic]', body);
+      let recognition = null;
+      mic.addEventListener('click', () => {
+        if (recognition) { recognition.stop(); return; }
+        recognition = new Speech();
+        recognition.lang = 'de-DE';
+        recognition.interimResults = true;
+        mic.classList.add('recording');
+        const start = form.text.value ? `${form.text.value.trim()} ` : '';
+        recognition.onresult = (ev) => {
+          form.text.value = start + [...ev.results].map((r) => r[0].transcript).join(' ');
+        };
+        recognition.onerror = (ev) => { if (ev.error !== 'aborted') toast(ev.error === 'not-allowed' ? 'Mikrofon nicht erlaubt.' : 'Spracheingabe nicht verfügbar.', 'error'); };
+        recognition.onend = () => { mic.classList.remove('recording'); recognition = null; };
+        recognition.start();
+      });
+    }
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      await busy(form.querySelector('[type=submit]'), async () => {
+        try {
+          const res = await post('/nutrition/parse', { text: form.text.value });
+          showParsed(res);
+        } catch (err) { showFormError($('[data-error]', form), err); }
+      });
+    });
+  }
+
+  function showParsed(res) {
+    const box = $('[data-parsed]', body);
+    const items = res.items.map((it) => ({ ...it, keep: true }));
+    const draw = () => {
+      const total = items.filter((i) => i.keep).reduce((sum, i) => sum + preview(i.per100, i.grams).kcal, 0);
+      render(box, html`
+        ${res.notice ? html`<div class="mt-4">${status('warning', res.notice)}</div>` : ''}
+        <div class="row-between"><span class="small muted">${res.source === 'ai' ? html`${icon('sparkles', 'icon icon-sm')} Von der KI zugeordnet` : 'Per Stichwort zugeordnet (ohne KI)'}</span>
+          <span class="small tabular"><strong>${num(total)} kcal</strong></span></div>
+        ${items.length ? html`<ul class="parsed-list mt-8">${items.map((it, i) => html`<li>
+          <label class="checkbox"><input type="checkbox" data-keep="${i}" ${it.keep ? 'checked' : ''}><span class="visually-hidden">${it.name} übernehmen</span></label>
+          <span class="grow"><span class="strong">${it.name}</span><span class="tiny muted" style="display:block">„${it.text}“</span></span>
+          <span class="input-group" style="width:110px"><input class="input" type="number" min="1" max="3000" value="${it.grams}" data-grams="${i}" aria-label="Menge ${it.name}"><span class="unit">g</span></span>
+          <span class="small tabular" style="width:70px;text-align:right">${num(preview(it.per100, it.grams).kcal)} kcal</span>
+        </li>`)}</ul>` : html`<p class="small muted mt-8">Nichts erkannt. Versuch es mit konkreteren Begriffen, z. B. „200 g Nudeln“.</p>`}
+        ${res.unmatched.length ? html`<p class="small muted mt-8">${icon('alert-triangle', 'icon icon-sm')} Nicht erkannt: ${res.unmatched.join(', ')} – über die Suche oder den Schnelleintrag ergänzen.</p>` : ''}
+        ${items.length ? html`<div class="row mt-12" style="justify-content:flex-end">${mealSelect('tf-meal')}<button type="button" class="btn btn-primary" data-save-parsed style="align-self:flex-end">${icon('plus', 'icon icon-sm')} Übernehmen</button></div>` : ''}`);
+    };
+    draw();
+    box.onchange = (e) => {
+      const keep = e.target.closest('[data-keep]');
+      if (keep) items[Number(keep.dataset.keep)].keep = keep.checked;
+      const grams = e.target.closest('[data-grams]');
+      if (grams) items[Number(grams.dataset.grams)].grams = Math.max(1, Math.min(3000, Number(grams.value) || 1));
+      draw();
+    };
+    box.onclick = async (e) => {
+      const btn = e.target.closest('[data-save-parsed]');
+      if (!btn) return;
+      const chosen = items.filter((i) => i.keep);
+      if (!chosen.length) return;
+      const mealValue = $('#tf-meal', box).value;
+      await busy(btn, async () => {
+        try {
+          for (const it of chosen) await post('/nutrition/log', { date, meal: mealValue, foodRef: it.foodRef, grams: it.grams });
+          toast(`${chosen.length} ${chosen.length === 1 ? 'Eintrag' : 'Einträge'} übernommen.`, 'success');
+          onSaved();
+          modal.close();
+        } catch (err) { toastError(err); }
+      });
+    };
+  }
+
+  // ---------------------------------------------------------- Barcode mit Open Food Facts (F1)
+  let stopCamera = () => {};
+  function showBarcode() {
+    mode = 'barcode';
+    const canScan = 'BarcodeDetector' in window && navigator.mediaDevices?.getUserMedia;
+    render(body, html`${modeTabs()}
+      <div class="stack">
+        ${canScan ? html`<div class="scanner"><video data-video playsinline muted aria-label="Kamerabild"></video><div class="scanner-frame" aria-hidden="true"></div>
+          <button type="button" class="btn btn-primary" data-start-cam>${icon('camera', 'icon icon-sm')} Kamera starten</button></div>`
+          : html`<p class="small muted">Dein Browser kann Barcodes nicht direkt mit der Kamera lesen (unterstützt z. B. Chrome und Edge). Gib die Ziffern unter dem Strichcode ein.</p>`}
+        <form class="form" id="barcode-form">
+          <div class="field"><label for="bc-code">Barcode (EAN)</label>
+            <div class="row"><input class="input input-code" id="bc-code" name="code" inputmode="numeric" pattern="[0-9]{8,14}" maxlength="14" required placeholder="4000417025005">
+            <button type="submit" class="btn">Suchen</button></div></div>
+          <div data-error></div>
+        </form>
+        <p class="tiny muted">Produktdaten: Open Food Facts (Open Database License). Die Kamera braucht HTTPS oder localhost.</p>
+      </div>`);
+    const form = $('#barcode-form', body);
+    const lookup = async (code) => {
+      stopCamera();
+      showFormError($('[data-error]', form), null);
+      try {
+        const { food } = await get(`/nutrition/foods/barcode/${encodeURIComponent(code)}`);
+        showAmount(food);
+      } catch (err) {
+        if (form.isConnected) showFormError($('[data-error]', form), err);
+        else toastError(err);
+      }
+    };
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const code = form.code.value.replace(/\D/g, '');
+      if (code.length < 8) { showFormError($('[data-error]', form), new Error('Ein Barcode hat 8 bis 14 Ziffern.')); return; }
+      lookup(code);
+    });
+    if (!canScan) { form.code.focus(); return; }
+    $('[data-start-cam]', body).addEventListener('click', async (e) => {
+      const video = $('[data-video]', body);
+      e.target.closest('button').hidden = true;
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+        video.srcObject = stream;
+        await video.play();
+        const detector = new window.BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e'] });
+        let running = true;
+        stopCamera = () => {
+          running = false;
+          stream.getTracks().forEach((t) => t.stop());
+          stopCamera = () => {};
+        };
+        const tick = async () => {
+          if (!running || !video.isConnected) { stopCamera(); return; }
+          try {
+            const codes = await detector.detect(video);
+            if (codes.length) { form.code.value = codes[0].rawValue; lookup(codes[0].rawValue); return; }
+          } catch { /* nächstes Bild */ }
+          setTimeout(tick, 250);
+        };
+        tick();
+      } catch (err) {
+        e.target.closest('button').hidden = false;
+        showFormError($('[data-error]', form), new Error(err.name === 'NotAllowedError' ? 'Kamerazugriff wurde nicht erlaubt. Gib den Barcode von Hand ein.' : 'Kamera nicht verfügbar. Gib den Barcode von Hand ein.'));
+      }
+    });
   }
 
   function showAmount(food) {
@@ -96,7 +273,7 @@ function openFoodModal({ date, meal, sources, onSaved }) {
     render(body, html`
       <button type="button" class="btn btn-ghost btn-sm" data-mode="search" style="margin-bottom:12px">${icon('chevron-left', 'icon icon-sm')} Zurück zur Suche</button>
       <form class="form" id="amount-form">
-        <div><h3>${food.name}</h3><div class="small muted">${food.category} · ${num(food.per100.kcal)} kcal pro 100 g${food.provider === 'usda' ? ' · Quelle: USDA FoodData Central' : ''}</div></div>
+        <div><h3>${food.name}</h3><div class="small muted">${food.category} · ${num(food.per100.kcal)} kcal pro 100 g${food.provider === 'usda' ? ' · Quelle: USDA FoodData Central' : ''}${food.provider === 'off' ? ` · Quelle: Open Food Facts${food.quantity ? ` · Packung ${food.quantity}` : ''}` : ''}</div></div>
         <div class="form-row">
           <div class="field"><label for="af-grams">Menge</label>
             <div class="input-group"><input class="input" id="af-grams" name="grams" type="number" min="1" max="3000" step="1" value="${defaultGrams}" required><span class="unit">g</span></div></div>
@@ -215,6 +392,9 @@ function openFoodModal({ date, meal, sources, onSaved }) {
   body.addEventListener('click', (e) => {
     const m = e.target.closest('[data-mode]')?.dataset.mode;
     if (!m) return;
+    stopCamera();
+    if (m === 'text') showText();
+    if (m === 'barcode') showBarcode();
     if (m === 'search') showSearch();
     if (m === 'quick') showQuick();
     if (m === 'custom') showCustom();
@@ -222,6 +402,65 @@ function openFoodModal({ date, meal, sources, onSaved }) {
 
   showSearch();
   return modal;
+}
+
+// ====================================================================== Einkaufsliste (F3)
+const checkedItems = new Map(); // planId → Set(ref), nur im Arbeitsspeicher
+
+async function openShoppingList(plan) {
+  let data;
+  try {
+    data = await get(`/nutrition/meal-plans/${plan.id}/shopping-list`);
+  } catch (err) {
+    toastError(err);
+    return;
+  }
+  if (!checkedItems.has(plan.id)) checkedItems.set(plan.id, new Set());
+  const checked = checkedItems.get(plan.id);
+  const asText = () => [`Einkaufsliste: ${data.title}`, `${dateShort(data.startDate)}–${dateShort(data.endDate)}`, '',
+    ...data.groups.flatMap((g) => [g.category, ...g.items.filter((it) => !checked.has(it.ref)).map((it) => `- ${it.name}: ${num(it.grams)} g${it.hint ? ` (${it.hint})` : ''}`), ''])].join('\n');
+  const { dialog } = openModal({
+    title: 'Einkaufsliste',
+    subtitle: `${data.itemCount} Zutaten für ${data.days} Tage · ${dateShort(data.startDate)} – ${dateShort(data.endDate)}`,
+    wide: true,
+    content: html`<div class="shopping">${data.groups.map((g) => html`<section>
+        <h3 class="stat-label">${g.category}</h3>
+        <ul>${g.items.map((it) => html`<li><label class="checkbox"><input type="checkbox" data-ref="${it.ref}" ${checked.has(it.ref) ? 'checked' : ''}>
+          <span><span class="strong">${it.name}</span> <span class="muted">${num(it.grams)} g${it.hint ? ` · ${it.hint}` : ''}</span></span></label></li>`)}</ul>
+      </section>`)}</div>
+      <p class="tiny muted mt-12">Mengen auf 5 bzw. 10 g aufgerundet. Abgehakte Zutaten fehlen beim Kopieren und Teilen.</p>`,
+    actions: html`
+      <button type="button" class="btn" data-print>${icon('file', 'icon icon-sm')} Drucken</button>
+      <button type="button" class="btn" data-copy-list>${icon('copy', 'icon icon-sm')} Als Text kopieren</button>
+      ${navigator.share ? html`<button type="button" class="btn" data-share-list>${icon('arrow-up-right', 'icon icon-sm')} Teilen</button>` : ''}
+      <button type="button" class="btn btn-primary" data-close>Fertig</button>`,
+  });
+  dialog.addEventListener('change', (e) => {
+    const box = e.target.closest('[data-ref]');
+    if (!box) return;
+    if (box.checked) checked.add(box.dataset.ref);
+    else checked.delete(box.dataset.ref);
+  });
+  dialog.querySelector('[data-copy-list]').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(asText());
+      toast('Einkaufsliste kopiert.', 'success');
+    } catch {
+      downloadBlob(new Blob([asText()], { type: 'text/plain' }), 'einkaufsliste.txt');
+    }
+  });
+  dialog.querySelector('[data-share-list]')?.addEventListener('click', async () => {
+    try {
+      await navigator.share({ title: 'Einkaufsliste', text: asText() });
+    } catch (err) {
+      if (err.name !== 'AbortError') toastError(err);
+    }
+  });
+  dialog.querySelector('[data-print]').addEventListener('click', () => {
+    document.body.classList.add('print-dialog');
+    window.print();
+    document.body.classList.remove('print-dialog');
+  });
 }
 
 function openEntryModal(entry, onSaved) {
@@ -282,6 +521,7 @@ export async function nutritionPage({ query: q }) {
     <div data-content>${loadingBlock()}</div>`);
   const content = $('[data-content]', page);
   bindChartTables(page);
+  bindExplain(page);
 
   // ------------------------------------------------------------ Tagebuch
   async function renderDiary() {
@@ -301,7 +541,8 @@ export async function nutritionPage({ query: q }) {
 
       <div class="grid grid-3">
         <section class="card span-2">
-          <div class="card-header"><div><h2>KCAL Battery</h2><div class="sub">Voll zu Tagesbeginn, jede Mahlzeit entlädt sie</div></div>${b.remaining < 0 ? status('critical', 'Über dem Ziel') : ''}</div>
+          <div class="card-header"><div><h2>KCAL Battery</h2><div class="sub">Voll zu Tagesbeginn, jede Mahlzeit entlädt sie</div></div>
+            <div class="row">${b.remaining < 0 ? status('critical', 'Über dem Ziel') : ''}${explainButton('battery')}</div></div>
           <div class="row wrap" style="gap:28px;align-items:flex-end;margin-bottom:14px">
             <div><div class="stat-label">${b.remaining >= 0 ? 'Noch offen' : 'Darüber'}</div><div class="stat-hero">${num(Math.abs(b.remaining))}<span class="unit">kcal</span></div></div>
             <div><div class="stat-label">Gegessen</div><div class="stat-value">${num(b.intake)}</div></div>
@@ -310,7 +551,7 @@ export async function nutritionPage({ query: q }) {
           ${batteryVisual(b)}
           <div class="mt-8">${batteryStatus(b)}</div>
           <details class="mt-16 small">
-            <summary style="cursor:pointer" class="muted">So entsteht dein Tagesziel</summary>
+            <summary style="cursor:pointer" class="muted">So entsteht dein Tagesziel ${explainButton('kcal-target', 'Formeln und Quellen')}</summary>
             <table class="table mt-8"><tbody>
               <tr><td>Grundumsatz (Mifflin-St Jeor)</td><td class="num">${num(br.bmr)} kcal</td></tr>
               <tr><td>× Alltagsaktivität „${ACTIVITY_LEVELS[profile.activityLevel]?.label ?? '–'}“ (${num(br.pal, 3)})</td><td class="num">${num(br.baseline)} kcal</td></tr>
@@ -448,7 +689,8 @@ export async function nutritionPage({ query: q }) {
           <div class="small muted">${dateMedium(plan.startDate)} – ${dateMedium(plan.endDate)} · ${meta.diets[plan.params.diet]} · ${plan.params.mealsPerDay} Mahlzeiten
             ${plan.params.exclude.length ? ` · ohne ${plan.params.exclude.map((a) => meta.allergens[a]).join(', ')}` : ''}</div>
         </div>
-        <div class="row">${planSourceBadge(plan)}<button type="button" class="btn" data-new-plan>${icon('refresh', 'icon icon-sm')} Neu generieren</button></div>
+        <div class="row">${planSourceBadge(plan)}<button type="button" class="btn" data-shopping>${icon('list', 'icon icon-sm')} Einkaufsliste</button>
+          <button type="button" class="btn" data-new-plan>${icon('refresh', 'icon icon-sm')} Neu generieren</button></div>
       </div>
       ${plan.fallbackReason ? html`<div class="notice notice-warning" style="margin-bottom:16px">${status('warning', 'Erstellt ohne KI')}<p class="small muted">${plan.fallbackReason} Deshalb hat der Vorlagen-Generator diesen Plan erstellt.</p></div>` : ''}
       <div class="segmented" role="tablist" aria-label="Tag" style="margin-bottom:16px">
@@ -630,6 +872,10 @@ export async function nutritionPage({ query: q }) {
           toast(`${res.added} Zutaten ins Tagebuch übernommen (${relativeDay(res.date, today)}).`, 'success');
         } catch (err) { toastError(err); }
       });
+      return undefined;
+    }
+    if (el('[data-shopping]')) {
+      openShoppingList(currentPlan);
       return undefined;
     }
     if (el('[data-new-plan]')) {

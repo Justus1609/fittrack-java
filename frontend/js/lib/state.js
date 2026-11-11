@@ -6,6 +6,8 @@ export const state = {
   trainingMeta: null,
   nutritionMeta: null,
   aiStatus: null,
+  /** Promise der persönlichen Pulszonen (Training) */
+  zones: null,
 };
 
 /** KI-Freigabe, Modus und Tokenverbrauch (bei jedem Aufruf frisch, weil sich das Budget ändert). */
@@ -29,4 +31,5 @@ export function resetState() {
   state.trainingMeta = null;
   state.nutritionMeta = null;
   state.aiStatus = null;
+  state.zones = null;
 }

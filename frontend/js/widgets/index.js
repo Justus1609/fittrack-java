@@ -10,6 +10,7 @@ import {
   batteryStatus, batteryVisual, energyStatus, legend, meter, sessionRow, sportClass, status,
 } from '../ui/components.js';
 import { icon } from '../ui/icons.js';
+import { explainButton } from '../ui/explain.js';
 import { addDays, dateRange } from '../../shared/dates.js';
 import { METRIC_TYPES, WEEKDAYS } from '../../shared/constants.js';
 
@@ -49,7 +50,53 @@ function metricWidget(type, { downIsGood = null, extra } = {}) {
   };
 }
 
+const BRIEFING_LEVEL = { good: 'check-circle', info: 'info', warning: 'alert-triangle' };
+const LOAD_LEVEL = { good: 'good', info: 'warning', warning: 'warning', critical: 'critical' };
+
 export const WIDGET_DEFS = {
+  // Tägliche Kurzmeldung des Coaches (F10): regelbasiert, auf Wunsch von Claude formuliert
+  briefing: {
+    icon: 'sparkles',
+    href: '/coach',
+    render(d, size) {
+      const b = d.briefing;
+      if (!b) return noData();
+      const parts = b.parts ?? [];
+      return html`
+        ${b.source === 'ai'
+          ? html`<p class="briefing-text">${b.text}</p>`
+          : html`<ul class="briefing-parts">${parts.map((p) => html`<li class="status-${p.level === 'info' ? 'neutral' : p.level}">${icon(BRIEFING_LEVEL[p.level] ?? 'info', 'icon icon-sm')}<span>${p.text}</span></li>`)}</ul>`}
+        <div class="row-between wrap tiny muted">
+          <span>${b.source === 'ai' ? html`${icon('sparkles', 'icon icon-sm')} Von der KI formuliert` : 'Aus deinen Daten zusammengestellt'}</span>
+          ${b.source !== 'ai' && b.aiAvailable && size !== 's' ? html`<button type="button" class="btn btn-ghost btn-sm" data-briefing-ai>${icon('sparkles', 'icon icon-sm')} Von der KI formulieren lassen</button>` : ''}
+        </div>`;
+    },
+  },
+
+  // Trainingslast akut : chronisch (F7)
+  load: {
+    icon: 'activity',
+    href: '/body?tab=analysen',
+    render(d, size) {
+      const l = d.load;
+      if (!l || l.ratio == null) return noData('Noch keine Trainingslast.', 'Trainings eintragen oder importieren');
+      return html`
+        <div class="row-between" style="align-items:flex-end">
+          <div class="stat-value">${num(l.ratio, 2)}<span class="unit">akut : chronisch</span></div>
+          ${explainButton('load')}
+        </div>
+        ${status(LOAD_LEVEL[l.status.level] ?? 'warning', l.status.label)}
+        ${size === 'm' ? html`<div class="sparkline"><canvas data-load-spark role="img" aria-label="Verhältnis der letzten 28 Tage"></canvas></div>` : ''}
+        <span class="tiny muted">7 Tage: ${num(l.weekLoad)} Punkte · Vorwoche ${num(l.previousWeekLoad)}</span>`;
+    },
+    mount(el, d) {
+      const canvas = el.querySelector('[data-load-spark]');
+      if (!canvas) return;
+      const series = d.load.series.filter((p) => p.ratio != null);
+      sparkline(canvas, { labels: series.map((p) => dayMonth(p.date)), data: series.map((p) => p.ratio), decimals: 2 });
+    },
+  },
+
   energy: {
     icon: 'zap',
     href: '/body?tab=analysen',
@@ -179,7 +226,8 @@ export const WIDGET_DEFS = {
         <div>
           <div class="tiny muted" style="margin-bottom:6px">${g.doneCount} von ${g.sessionCount} Einheiten erledigt</div>
           ${meter(g.progress * 100, { thin: true, label: 'Fortschritt im Plan' })}
-        </div>`;
+        </div>
+        ${g.prediction?.available ? html`<div class="small row" style="gap:6px">${icon('clock', 'icon icon-sm')}<span>Prognose <strong class="tabular">${g.prediction.formatted.replace(' h', '').replace(' min', '')}</strong> ${g.prediction.formatted.endsWith('h') ? 'h' : 'min'}</span>${explainButton('race')}</div>` : ''}`;
     },
     hrefFor: (d) => (d.training.goal ? `/training/plan/${d.training.goal.planId}` : '/training'),
   },
@@ -188,6 +236,13 @@ export const WIDGET_DEFS = {
     icon: 'scale',
     href: '/body?metric=weight',
     ...metricWidget('weight', {
+      extra: (d) => {
+        const f = d.body.weightForecast;
+        if (!f || !f.targetWeightKg) return '';
+        if (f.status === 'on_track') return html`<div class="tiny muted">Ziel ${num(f.targetWeightKg, 1)} kg ≈ ${dateMedium(f.etaDate)}</div>`;
+        if (f.status === 'reached') return html`<div class="tiny text-good">Zielgewicht erreicht</div>`;
+        return html`<div class="tiny muted">Ziel ${num(f.targetWeightKg, 1)} kg</div>`;
+      },
       // Ob ein sinkendes Gewicht „gut“ ist, hängt vom Ziel ab
       downIsGood: () => {
         const goal = state.user?.profile?.nutritionGoal;

@@ -1,12 +1,16 @@
 /** Profil: persönliche Daten, Konto, Datenschutz (Export & Löschen), Darstellung. */
-import { $, downloadBlob, formValues, html } from '../lib/dom.js';
-import { get, post, put } from '../lib/api.js';
-import { dateMedium, num } from '../lib/format.js';
+import { $, downloadBlob, formValues, html, render } from '../lib/dom.js';
+import { apiUrl, del, get, post, put } from '../lib/api.js';
+import { dateMedium, num, relativeDay } from '../lib/format.js';
 import { loadAiStatus, resetState, state } from '../lib/state.js';
 import { navigate } from '../lib/router.js';
 import { currentTheme, toggleTheme } from '../lib/theme.js';
 import { logout, mountPage, pageHeader, resetShell } from '../ui/layout.js';
-import { busy, openModal, showFormError, toast, toastError } from '../ui/feedback.js';
+import { busy, confirmDialog, openModal, showFormError, toast, toastError } from '../ui/feedback.js';
+import { showRecoveryCodes } from '../ui/security.js';
+import { qrSvg } from '../ui/qr.js';
+import { startTour } from '../ui/tour.js';
+import { clearOffline } from '../lib/offline.js';
 import { meter, status } from '../ui/components.js';
 import { icon } from '../ui/icons.js';
 import { ageOn } from '../../shared/dates.js';
@@ -59,6 +63,9 @@ export async function profilePage() {
           </div>
           <div class="field"><label for="pf-activity">Alltagsaktivität (ohne Sport)</label><select class="select" id="pf-activity" name="activityLevel">${Object.entries(ACTIVITY_LEVELS).map(([k, a]) => html`<option value="${k}" ${k === p.activityLevel ? 'selected' : ''}>${a.label} – ${a.description}</option>`)}</select>
             <span class="hint">Sport zählt FitTrack separat über deine Trainings, damit nichts doppelt gerechnet wird.</span></div>
+          <div class="field"><label for="pf-target">Zielgewicht (optional)</label>
+            <div class="input-group"><input class="input" id="pf-target" name="targetWeightKg" type="number" min="30" max="300" step="0.1" value="${p.targetWeightKg ?? ''}"><span class="unit">kg</span></div>
+            <span class="hint">Daraus rechnet FitTrack, wann du es beim aktuellen Trend erreichst.</span></div>
           <div class="field"><label for="pf-goal">Ernährungsziel</label><select class="select" id="pf-goal" name="nutritionGoal">${Object.entries(NUTRITION_GOALS).map(([k, g]) => html`<option value="${k}" ${k === p.nutritionGoal ? 'selected' : ''}>${g.label}${g.delta ? ` (${g.delta > 0 ? '+' : '−'}${Math.abs(g.delta)} kcal/Tag)` : ''}</option>`)}</select></div>
           <div data-error></div>
           <div class="row" style="justify-content:flex-end"><button class="btn btn-primary" type="submit">Speichern</button></div>
@@ -76,6 +83,10 @@ export async function profilePage() {
             <div class="row-between"><span class="muted">Sitzung</span><button type="button" class="btn btn-sm" data-act="logout">${icon('logout', 'icon icon-sm')} Abmelden</button></div>
           </div>
         </section>
+
+        <section class="card" data-security>${loadingSmall()}</section>
+        <section class="card" data-calendar>${loadingSmall()}</section>
+        <section class="card" data-demo>${loadingSmall()}</section>
 
         <section class="card">
           <div class="card-header"><div><h2>Datenschutz</h2><div class="sub">Einwilligung erteilt am ${dateMedium(user.consentAt.slice(0, 10))}</div></div>${icon('shield')}</div>
@@ -103,6 +114,7 @@ export async function profilePage() {
         const res = await put('/profile', {
           name: v.name, birthDate: v.birthDate, heightCm: Number(v.heightCm), sex: v.sex,
           calcBasis: v.calcBasis, activityLevel: v.activityLevel, nutritionGoal: v.nutritionGoal,
+          targetWeightKg: v.targetWeightKg === '' ? null : Number(v.targetWeightKg),
         });
         state.user = res.user;
         resetShell(); // Name in der Seitenleiste aktualisieren
@@ -111,6 +123,13 @@ export async function profilePage() {
       } catch (err) { showFormError($('[data-error]', form), err); }
     });
   });
+
+  const securityBox = $('[data-security]', page);
+  const calendarBox = $('[data-calendar]', page);
+  const demoBox = $('[data-demo]', page);
+  renderSecurity(securityBox);
+  renderCalendar(calendarBox);
+  renderDemo(demoBox, user);
 
   page.addEventListener('click', async (e) => {
     const act = e.target.closest('[data-act]')?.dataset.act;
@@ -127,6 +146,258 @@ export async function profilePage() {
       } catch (err) { toastError(err); }
     }
   });
+}
+
+const loadingSmall = () => html`<div class="loading-block"><span class="spinner" aria-hidden="true"></span><span>Lädt …</span></div>`;
+
+/** Passwort abfragen (für sicherheitsrelevante Aktionen). Liefert das Passwort oder null. */
+function askPassword({ title, subtitle, confirmLabel = 'Weiter', danger = false }) {
+  return new Promise((resolve) => {
+    let result = null;
+    const { dialog, close } = openModal({
+      title,
+      subtitle,
+      content: html`<form class="form" id="pw-confirm"><div class="field"><label for="pwc">Dein Passwort</label>
+        <input class="input" id="pwc" name="password" type="password" autocomplete="current-password" required></div></form>`,
+      actions: html`<button class="btn" type="button" data-close>Abbrechen</button>
+        <button class="btn ${danger ? 'btn-danger-solid' : 'btn-primary'}" type="submit" form="pw-confirm">${confirmLabel}</button>`,
+      onClose: () => resolve(result),
+    });
+    const form = $('#pw-confirm', dialog);
+    form.password.focus();
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      result = form.password.value;
+      close();
+    });
+  });
+}
+
+// ---------------------------------------------------------------- Sicherheit (F17/F18)
+async function renderSecurity(box) {
+  let data;
+  try {
+    data = await get('/profile/security');
+  } catch (err) {
+    render(box, html`<p class="small muted">${err.message}</p>`);
+    return;
+  }
+  const rc = data.recoveryCodes;
+  render(box, html`
+    <div class="card-header"><div><h2>Anmeldung & Geräte</h2><div class="sub">Zwei-Faktor-Anmeldung, Wiederherstellungscodes und wo du angemeldet bist</div></div>${icon('lock')}</div>
+    <div class="stack">
+      <div class="row-between wrap">
+        <div><div class="strong">Zwei-Faktor-Anmeldung</div>
+          <div class="small muted">${data.totp.enabled ? 'Aktiv: Beim Login fragt FitTrack zusätzlich nach einem Code aus deiner Authenticator-App.' : 'Zusätzlich zum Passwort ein Code aus Google Authenticator, 1Password & Co.'}</div></div>
+        ${data.totp.enabled
+          ? html`<div class="row">${status('good', 'Aktiv')}<button type="button" class="btn btn-sm" data-sec="totp-off">Ausschalten</button></div>`
+          : html`<button type="button" class="btn btn-sm btn-primary" data-sec="totp-on">${icon('shield', 'icon icon-sm')} Einrichten</button>`}
+      </div>
+      <div class="row-between wrap">
+        <div><div class="strong">Wiederherstellungscodes</div>
+          <div class="small muted">${rc.total ? `${rc.remaining} von ${rc.total} noch gültig – für „Passwort vergessen“ oder statt des Codes aus der App.` : 'Noch keine Codes erzeugt.'}</div></div>
+        <div class="row">${rc.total && rc.remaining <= 2 ? status('warning', 'Fast aufgebraucht') : ''}
+          <button type="button" class="btn btn-sm" data-sec="codes">${rc.total ? 'Neue Codes' : 'Codes erzeugen'}</button></div>
+      </div>
+      <div>
+        <div class="row-between"><span class="strong">Angemeldete Geräte</span>
+          ${data.sessions.length > 1 ? html`<button type="button" class="btn btn-ghost btn-sm" data-sec="others">Alle anderen abmelden</button>` : ''}</div>
+        <ul class="device-list mt-8">${data.sessions.map((s) => html`<li>
+          <span>${icon(/iPhone|Android|iPad/.test(s.device) ? 'footprints' : 'columns', 'icon icon-sm')}</span>
+          <span class="grow"><span class="strong">${s.device}</span>${s.current ? html` <span class="badge">Dieses Gerät</span>` : ''}
+            <span class="tiny muted" style="display:block">Zuletzt aktiv ${s.lastUsedAt ? relativeDay(s.lastUsedAt.slice(0, 10)) : '–'} · angemeldet seit ${dateMedium(s.createdAt.slice(0, 10))}</span></span>
+          ${s.current ? '' : html`<button type="button" class="btn btn-ghost btn-sm" data-revoke="${s.id}">Abmelden</button>`}
+        </li>`)}</ul>
+      </div>
+    </div>`);
+
+  box.onclick = async (e) => {
+    const revoke = e.target.closest('[data-revoke]');
+    if (revoke) {
+      try {
+        await del(`/profile/sessions/${revoke.dataset.revoke}`);
+        toast('Gerät abgemeldet.', 'success');
+        renderSecurity(box);
+      } catch (err) { toastError(err); }
+      return;
+    }
+    const act = e.target.closest('[data-sec]')?.dataset.sec;
+    if (!act) return;
+    if (act === 'others') {
+      try {
+        await post('/profile/sessions/logout-others');
+        toast('Alle anderen Geräte sind abgemeldet.', 'success');
+        renderSecurity(box);
+      } catch (err) { toastError(err); }
+    }
+    if (act === 'codes') {
+      const password = await askPassword({ title: 'Neue Wiederherstellungscodes', subtitle: 'Die bisherigen Codes werden dabei ungültig.', confirmLabel: 'Codes erzeugen' });
+      if (password == null) return;
+      try {
+        const res = await post('/profile/recovery-codes', { password });
+        showRecoveryCodes(res.recoveryCodes, { onClose: () => renderSecurity(box) });
+      } catch (err) { toastError(err); }
+    }
+    if (act === 'totp-off') {
+      const password = await askPassword({ title: 'Zwei-Faktor-Anmeldung ausschalten?', subtitle: 'Danach reicht wieder das Passwort.', confirmLabel: 'Ausschalten', danger: true });
+      if (password == null) return;
+      try {
+        await post('/profile/totp/disable', { password });
+        toast('Zwei-Faktor-Anmeldung ausgeschaltet.');
+        renderSecurity(box);
+      } catch (err) { toastError(err); }
+    }
+    if (act === 'totp-on') openTotpSetup(box);
+  };
+}
+
+async function openTotpSetup(box) {
+  const password = await askPassword({ title: 'Zwei-Faktor-Anmeldung einrichten', subtitle: 'Zur Sicherheit zuerst dein Passwort.' });
+  if (password == null) return;
+  let setup;
+  try {
+    setup = await post('/profile/totp/setup', { password });
+  } catch (err) {
+    toastError(err);
+    return;
+  }
+  const grouped = setup.secret.replace(/(.{4})/g, '$1 ').trim();
+  const { dialog, close } = openModal({
+    title: 'Authenticator-App verbinden',
+    subtitle: 'Scanne den Code mit Google Authenticator, Microsoft Authenticator, 1Password oder einer anderen TOTP-App.',
+    content: html`
+      <div class="totp-setup">
+        <div class="qr-box">${qrSvg(setup.otpauthUrl, { label: 'QR-Code für die Authenticator-App' })}</div>
+        <div class="stack">
+          <p class="small">Kein Scan möglich? Gib den Schlüssel von Hand ein (zeitbasiert, 6 Stellen, 30 Sekunden):</p>
+          <code class="secret">${grouped}</code>
+          <form class="form" id="totp-form">
+            <div class="field"><label for="totp-code">Code aus der App</label>
+              <input class="input input-code" id="totp-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required placeholder="123456"></div>
+            <div data-error></div>
+          </form>
+        </div>
+      </div>`,
+    actions: html`<button class="btn" type="button" data-close>Abbrechen</button><button class="btn btn-primary" type="submit" form="totp-form">Aktivieren</button>`,
+  });
+  const form = $('#totp-form', dialog);
+  form.code.focus();
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    await busy(dialog.querySelector('[form=totp-form]'), async () => {
+      try {
+        const res = await post('/profile/totp/enable', { code: form.code.value.replace(/\s/g, '') });
+        close();
+        toast('Zwei-Faktor-Anmeldung ist aktiv.', 'success');
+        if (res.recoveryCodes) showRecoveryCodes(res.recoveryCodes, { onClose: () => renderSecurity(box) });
+        else renderSecurity(box);
+      } catch (err) { showFormError($('[data-error]', form), err); }
+    });
+  });
+}
+
+// ---------------------------------------------------------------- Kalender-Abo (F4)
+function calendarUrls(token) {
+  const https = new URL(apiUrl(`/calendar/${token}.ics`), window.location.href).href;
+  return { https, webcal: https.replace(/^https?:/, 'webcal:') };
+}
+
+async function renderCalendar(box, freshToken = null) {
+  let data;
+  try {
+    data = await get('/profile/calendar');
+  } catch (err) {
+    render(box, html`<p class="small muted">${err.message}</p>`);
+    return;
+  }
+  const urls = freshToken ? calendarUrls(freshToken) : null;
+  render(box, html`
+    <div class="card-header"><div><h2>Kalender-Abo</h2><div class="sub">Deine Trainingspläne im Kalender auf Handy und Mac – Änderungen kommen automatisch an</div></div>${icon('calendar')}</div>
+    ${data.enabled ? html`
+      <div class="stack">
+        <div class="row-between wrap"><span class="small">${status('good', 'Aktiv')} seit ${dateMedium(data.createdAt.slice(0, 10))}</span>
+          <div class="row"><button type="button" class="btn btn-sm" data-cal="new">Neuen Link erzeugen</button>
+          <button type="button" class="btn btn-sm btn-danger" data-cal="off">Abschalten</button></div></div>
+        ${urls ? html`
+          <div class="notice"><p class="small"><strong>Dein geheimer Link</strong> – wird nur jetzt angezeigt. Wer ihn kennt, sieht deine Trainings.</p>
+            <div class="copy-field mt-8"><input class="input" readonly value="${urls.https}" aria-label="Abo-Adresse"><button type="button" class="btn btn-sm" data-copy="${urls.https}">${icon('copy', 'icon icon-sm')} Kopieren</button></div>
+            <div class="row wrap mt-8"><a class="btn btn-sm btn-primary" href="${urls.webcal}">${icon('calendar', 'icon icon-sm')} In Apple Kalender öffnen</a></div>
+            <p class="tiny muted mt-8">Google Kalender: „Weitere Kalender → Per URL“ und den Link einfügen. Google braucht dafür einen öffentlich erreichbaren Server; Apple Kalender auf diesem Mac funktioniert auch mit localhost.</p></div>`
+          : html`<p class="small muted">Den Link siehst du nur direkt nach dem Erzeugen. Hast du ihn verloren, erzeuge einen neuen – der alte wird dann ungültig.</p>`}
+      </div>`
+      : html`<p class="small muted">Statt eine Datei zu exportieren, abonniert dein Kalender eine geheime Adresse. Sie enthält alle Einheiten deiner aktiven Pläne.</p>
+        <button type="button" class="btn btn-primary mt-12" data-cal="new">${icon('plus', 'icon icon-sm')} Abo-Link erzeugen</button>`}`);
+
+  box.onclick = async (e) => {
+    const copy = e.target.closest('[data-copy]');
+    if (copy) {
+      try {
+        await navigator.clipboard.writeText(copy.dataset.copy);
+        toast('Link kopiert.', 'success');
+      } catch { toast('Kopieren nicht möglich – bitte markieren und kopieren.', 'error'); }
+      return;
+    }
+    const act = e.target.closest('[data-cal]')?.dataset.cal;
+    if (act === 'new') {
+      if (data.enabled && !(await confirmDialog({ title: 'Neuen Link erzeugen?', text: 'Kalender, die den alten Link abonniert haben, bekommen dann keine Einheiten mehr.', confirmLabel: 'Neuen Link erzeugen' }))) return;
+      try {
+        const res = await post('/profile/calendar');
+        renderCalendar(box, res.token);
+      } catch (err) { toastError(err); }
+    }
+    if (act === 'off') {
+      if (!(await confirmDialog({ title: 'Kalender-Abo abschalten?', text: 'Der Link wird ungültig, abonnierte Kalender zeigen keine neuen Einheiten mehr.', confirmLabel: 'Abschalten', danger: true }))) return;
+      try {
+        await del('/profile/calendar');
+        toast('Kalender-Abo abgeschaltet.');
+        renderCalendar(box);
+      } catch (err) { toastError(err); }
+    }
+  };
+}
+
+// ---------------------------------------------------------------- Beispieldaten und Rundgang (F12)
+async function renderDemo(box, user) {
+  let data;
+  try {
+    data = await get('/profile/demo-data');
+  } catch (err) {
+    render(box, html`<p class="small muted">${err.message}</p>`);
+    return;
+  }
+  render(box, html`
+    <div class="card-header"><div><h2>Ausprobieren</h2><div class="sub">Beispieldaten und Rundgang durch die App</div></div>${icon('sparkles')}</div>
+    <p class="small muted">90 Tage Körperdaten, ein laufender Halbmarathon-Plan, zwei Wochen Ernährungstagebuch und ein Essensplan – erzeugt ohne KI, also ohne Kosten.</p>
+    <div class="row wrap mt-12">
+      <button type="button" class="btn ${data.hasData ? '' : 'btn-primary'}" data-demo="load">${icon('download', 'icon icon-sm')} Beispieldaten laden</button>
+      ${data.hasData ? html`<button type="button" class="btn btn-danger" data-demo="clear">${icon('trash', 'icon icon-sm')} Alle Daten zurücksetzen</button>` : ''}
+      <button type="button" class="btn btn-ghost" data-demo="tour">${icon('info', 'icon icon-sm')} Rundgang starten</button>
+    </div>`);
+  box.onclick = async (e) => {
+    const btn = e.target.closest('[data-demo]');
+    const act = btn?.dataset.demo;
+    if (act === 'tour') return startTour(user.id);
+    if (act === 'load') {
+      if (data.hasData && !(await confirmDialog({ title: 'Daten ersetzen?', text: 'In deinem Konto sind schon Daten. Die Beispieldaten ersetzen alle Pläne, Trainings, Körperdaten und Tagebucheinträge.', confirmLabel: 'Ersetzen', danger: true }))) return undefined;
+      await busy(btn, async () => {
+        try {
+          const res = await post('/profile/demo-data', { replace: data.hasData });
+          toast(`Beispieldaten geladen: ${num(res.metrics)} Messwerte, ${res.plan.sessions} Einheiten, ${res.foodLogEntries} Tagebucheinträge.`, 'success');
+          navigate('/dashboard');
+        } catch (err) { toastError(err); }
+      });
+    }
+    if (act === 'clear') {
+      const password = await askPassword({ title: 'Alle Daten zurücksetzen?', subtitle: 'Pläne, Trainings, Körperdaten, Tagebuch und Essenspläne werden gelöscht. Dein Konto bleibt bestehen.', confirmLabel: 'Endgültig zurücksetzen', danger: true });
+      if (password == null) return undefined;
+      try {
+        await post('/profile/demo-data/clear', { password });
+        toast('Alle Daten wurden zurückgesetzt.');
+        renderDemo(box, user);
+      } catch (err) { toastError(err); }
+    }
+    return undefined;
+  };
 }
 
 function openEmailModal() {
@@ -187,6 +458,7 @@ function openDeleteModal() {
     e.preventDefault();
     try {
       await post('/profile/delete', formValues(form));
+      await clearOffline();
       close();
       resetState();
       resetShell();

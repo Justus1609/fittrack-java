@@ -120,7 +120,7 @@ const fmt = (value, decimals) => num(value, decimals);
 /**
  * Liniendiagramm (eine oder mehrere Reihen). Eine Reihe: kein Legendenkasten nötig,
  * der Titel der Karte benennt sie.
- * @param series [{ label, data, color, fill }]
+ * @param series [{ label, data, color, fill, dash }] – dash: gestrichelt (z. B. Trend oder Zielwert), ohne Fläche und Endpunkt
  */
 export function lineChart(canvas, { labels, series, unit = '', decimals = 0, beginAtZero = false, suggestedMin, suggestedMax }) {
   const t = tokens();
@@ -133,13 +133,14 @@ export function lineChart(canvas, { labels, series, unit = '', decimals = 0, beg
         data: s.data,
         borderColor: s.color,
         backgroundColor: withAlpha(s.color, 0.1),
-        fill: s.fill ?? series.length === 1,
+        fill: s.dash ? false : (s.fill ?? series.length === 1),
+        borderDash: s.dash ? [6, 4] : [],
         borderWidth: 2,
         borderCapStyle: 'round',
         borderJoinStyle: 'round',
         tension: 0.3,
         spanGaps: true,
-        pointRadius: (ctx) => (ctx.dataIndex === s.data.length - 1 ? 4 : 0),
+        pointRadius: (ctx) => (!s.dash && ctx.dataIndex === s.data.length - 1 ? 4 : 0),
         pointHoverRadius: 5,
         pointBackgroundColor: s.color,
         pointBorderColor: t.surface,

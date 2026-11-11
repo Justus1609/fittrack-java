@@ -16,6 +16,8 @@ import { nutritionPage } from './pages/nutrition.js';
 import { profilePage } from './pages/profile.js';
 import { coachPage } from './pages/coach.js';
 import { adminPage } from './pages/admin.js';
+import { clearOffline, loadOfflinePlan, registerServiceWorker } from './lib/offline.js';
+import { offlinePage } from './pages/offline.js';
 
 route('/login', loginPage, { public: true });
 route('/register', registerPage, { public: true });
@@ -43,6 +45,7 @@ setGuard((options) => {
 });
 
 onUnauthorized(() => {
+  clearOffline();
   resetState();
   resetShell();
   navigate('/login');
@@ -57,10 +60,18 @@ async function main() {
   try {
     state.user = (await get('/auth/me')).user;
   } catch (err) {
+    // Offline (F9): zuletzt geöffneten Plan zeigen, falls gespeichert
+    const saved = await loadOfflinePlan();
+    if (saved) {
+      offlinePage(saved);
+      window.addEventListener('online', () => window.location.reload(), { once: true });
+      return;
+    }
     render($('#app'), html`<div class="boot"><p><strong>Keine Verbindung zum Server.</strong></p><p class="muted small">${err.message}</p></div>`);
     return;
   }
   startRouter();
 }
 
+registerServiceWorker();
 main();

@@ -6,6 +6,7 @@ import { $, formValues, html, render } from '../lib/dom.js';
 import { del, get, post, query } from '../lib/api.js';
 import { dateMedium, dateShort, dayMonth, num, signed } from '../lib/format.js';
 import { setQuery } from '../lib/router.js';
+import { state as appState } from '../lib/state.js';
 import { mountPage, pageHeader } from '../ui/layout.js';
 import { destroyCharts, lineChart, tokens } from '../ui/charts.js';
 import {
@@ -14,13 +15,15 @@ import {
 import { busy, confirmDialog, openModal, showFormError, toast, toastError } from '../ui/feedback.js';
 import { icon } from '../ui/icons.js';
 import { parseHealthFile, uploadHealthData } from '../health/importer.js';
+import { parseGpxFiles, routeSvg, uploadGpxWorkouts } from '../health/gpx.js';
+import { bindExplain, explainButton } from '../ui/explain.js';
 import { addDays, todayISO } from '../../shared/dates.js';
-import { INTENSITIES, METRIC_TYPES } from '../../shared/constants.js';
+import { INTENSITIES, METRIC_TYPES, SPORTS } from '../../shared/constants.js';
 
 const TABS = [
   { key: 'uebersicht', label: 'Übersicht' },
   { key: 'analysen', label: 'Analysen' },
-  { key: 'import', label: 'Apple Health' },
+  { key: 'import', label: 'Import' },
 ];
 const RANGES = [30, 90, 365];
 const METRIC_ICONS = {
@@ -73,6 +76,7 @@ function openMetricModal(type, onSaved) {
       try {
         await post('/metrics', { type: v.type, date: v.date, value: Number(v.value) });
         toast('Wert gespeichert.', 'success');
+        if (v.type === 'resting_hr') appState.zones = null; // Pulszonen neu berechnen
         close();
         onSaved(v.type);
       } catch (err) { showFormError($('[data-error]', form), err); }
@@ -98,10 +102,14 @@ export async function bodyPage({ query: q }) {
     <div data-content>${loadingBlock()}</div>`);
   const content = $('[data-content]', page);
   bindChartTables(page);
+  bindExplain(page);
 
   // ------------------------------------------------------------ Übersicht
   async function renderOverview() {
-    const data = await get(`/analytics/body${query({ date: today, days: range })}`);
+    const [data, forecast] = await Promise.all([
+      get(`/analytics/body${query({ date: today, days: range })}`),
+      metric === 'weight' ? get(`/analytics/weight-forecast${query({ date: today })}`) : Promise.resolve(null),
+    ]);
     const m = data.metrics[metric];
     const def = METRIC_TYPES[metric];
     render(content, html`
@@ -143,7 +151,12 @@ export async function bodyPage({ query: q }) {
               <tr><td class="muted">Maximum</td><td class="num">${num(Math.max(...m.series.map((p) => p.value)), def.decimals)} ${def.unit}</td></tr>
               <tr><td class="muted">Veränderung</td><td class="num">${signed(m.latest.value - m.series[0].value, def.decimals)} ${def.unit}</td></tr>
               ${metric === 'weight' ? html`<tr><td class="muted">BMI</td><td class="num">${num(data.bmi, 1)}</td></tr>` : ''}
+              ${forecast?.available ? html`<tr><td class="muted">Trend (28 Tage)</td><td class="num">${signed(forecast.slopePerWeek, 1)} kg/Woche</td></tr>` : ''}
+              ${forecast?.targetWeightKg ? html`<tr><td class="muted">Zielgewicht</td><td class="num">${num(forecast.targetWeightKg, 1)} kg</td></tr>` : ''}
             </tbody></table>
+            ${forecast ? html`<div class="notice mt-12"><div class="row-between"><span class="strong small">Prognose</span>${explainButton('weight')}</div>
+              <p class="small mt-4">${forecast.text}</p>
+              ${forecast.status === 'no_target' ? html`<a class="btn btn-sm mt-8" href="#/profile">Zielgewicht festlegen</a>` : ''}</div>` : ''}
             <h3 class="small muted mt-16" style="margin-bottom:8px">Letzte Einträge</h3>
             <ul class="steps-list">${[...m.series].reverse().slice(0, 5).map((p) => html`<li style="align-items:center">
               <span>${dateShort(p.date)} · ${num(p.value, def.decimals)} ${def.unit} <span class="muted tiny">${p.source === 'apple_health' ? 'Health' : 'manuell'}</span></span>
@@ -159,9 +172,17 @@ export async function bodyPage({ query: q }) {
         })}</div>`}`);
 
     if (m.series.length) {
+      const t = tokens();
+      const series = [{ label: def.label, data: m.series.map((p) => p.value), color: t.series(1), fill: true }];
+      // Gewicht: Trendlinie der letzten 28 Tage und Zielgewicht als gestrichelte Linien (F8)
+      if (forecast?.available) {
+        const trend = new Map(forecast.points.map((p) => [p.date, p.trend]));
+        series.push({ label: 'Trend', data: m.series.map((p) => trend.get(p.date) ?? null), color: t.series(2), dash: true });
+      }
+      if (forecast?.targetWeightKg) series.push({ label: 'Ziel', data: m.series.map(() => forecast.targetWeightKg), color: t.muted, dash: true });
       lineChart($('#metric-chart', content), {
         labels: m.series.map((p) => dayMonth(p.date)),
-        series: [{ label: def.label, data: m.series.map((p) => p.value), color: tokens().series(1) }],
+        series,
         unit: def.unit,
         decimals: def.decimals,
         beginAtZero: ['steps', 'active_kcal', 'sleep_hours'].includes(metric),
@@ -171,11 +192,16 @@ export async function bodyPage({ query: q }) {
 
   // ------------------------------------------------------------ Analysen
   async function renderAnalytics() {
-    const [energy, fitness, body] = await Promise.all([
+    const [energy, fitness, body, load, insights, zones] = await Promise.all([
       get(`/analytics/energy${query({ date: today, days: 14 })}`),
       get(`/analytics/fitness-age${query({ date: today })}`),
       get(`/analytics/body${query({ date: today, days: 30 })}`),
+      get(`/analytics/load${query({ date: today, days: 42 })}`),
+      get(`/analytics/insights${query({ date: today })}`),
+      get(`/analytics/zones${query({ date: today })}`),
     ]);
+    const loadLevel = { good: 'good', info: 'warning', warning: 'warning', critical: 'critical' }[load.status.level] ?? 'warning';
+    const insightLevel = { good: 'good', info: 'neutral', warning: 'warning' };
     const e = energy.today;
     const level = energyStatus(e.current);
     const rec = e.recommendation;
@@ -186,7 +212,7 @@ export async function bodyPage({ query: q }) {
         <section class="card span-2">
           <div class="card-header">
             <div><h2>Energielevel & Trainingsempfehlung</h2><div class="sub">Wie viel Trainingslast heute möglich ist (Prinzip „Body Battery“)</div></div>
-            ${status(level, e.label)}
+            <div class="row">${status(level, e.label)}${explainButton('energy')}</div>
           </div>
           <div class="grid grid-3" style="align-items:start">
             <div class="stack">
@@ -235,7 +261,7 @@ export async function bodyPage({ query: q }) {
         })}
 
         <section class="card">
-          <div class="card-header"><div><h3>Fitnessalter</h3><div class="sub">Körperalter laut VO2max vs. tatsächliches Alter</div></div></div>
+          <div class="card-header"><div><h3>Fitnessalter</h3><div class="sub">Körperalter laut VO2max vs. tatsächliches Alter</div></div>${explainButton('fitness-age')}</div>
           ${fitness.available ? html`
             <div class="age-compare">
               <div><div class="stat-label">Fitnessalter</div><div class="stat-hero">${fitness.fitnessAge}</div></div>
@@ -254,6 +280,36 @@ export async function bodyPage({ query: q }) {
             : emptyState({ iconName: 'heart', title: 'Noch nicht berechenbar', text: fitness.hint, action: html`<button type="button" class="btn btn-primary" data-add-metric="vo2max">${icon('plus', 'icon icon-sm')} VO2max eintragen</button>` })}
         </section>
 
+        <section class="card span-2">
+          <div class="card-header"><div><h2>Zusammenhänge in deinen Daten</h2><div class="sub">Automatisch gefunden in den letzten ${insights.days} Tagen – nur mit genug Datenpunkten</div></div>${icon('sparkles')}</div>
+          ${insights.insights.length ? html`<div class="insights">${insights.insights.map((i) => html`
+            <article class="insight status-${insightLevel[i.level] ?? 'neutral'}">
+              <div class="row" style="gap:8px">${icon(i.icon in { moon: 1, pulse: 1, heart: 1, utensils: 1, calendar: 1, activity: 1 } ? i.icon : 'info', 'icon icon-sm')}<strong>${i.title}</strong></div>
+              <p class="small">${i.text}</p>
+              <span class="tiny muted">${i.dataPoints} Datenpunkte</span>
+            </article>`)}</div>`
+            : html`<p class="small muted">${insights.hint}</p>`}
+        </section>
+
+        <div class="span-2">${chartCard({
+          id: 'load-chart',
+          title: 'Trainingslast: akut zu chronisch',
+          sub: 'Ø Belastungspunkte pro Tag – letzte 7 Tage gegen letzte 28 Tage',
+          height: 'md',
+          actions: html`${status(loadLevel, load.ratio != null ? `${num(load.ratio, 2)} · ${load.status.label}` : load.status.label)}${explainButton('load')}`,
+          legendItems: [{ label: 'Akut (7 Tage)', color: 'var(--series-1)', shape: 'line' }, { label: 'Chronisch (28 Tage)', color: 'var(--series-2)', shape: 'line' }],
+          table: { head: ['Tag', 'Akut', 'Chronisch', 'Verhältnis'], rows: [...load.series].reverse().map((p) => [dateMedium(p.date), num(p.acute, 1), num(p.chronic, 1), p.ratio != null ? num(p.ratio, 2) : '–']) },
+        })}
+        <p class="small muted mt-8">${load.status.text}</p></div>
+
+        <section class="card">
+          <div class="card-header"><div><h3>Deine Pulszonen</h3><div class="sub">${zones.method === 'karvonen' ? `Karvonen mit Ruhepuls ${zones.restingHr} bpm` : 'Anteil der maximalen Herzfrequenz (kein Ruhepuls)'} · HFmax ${zones.hrMax} bpm</div></div>${explainButton('zones')}</div>
+          <table class="table"><thead><tr><th>Zone</th><th>Bereich</th><th class="num">Puls</th></tr></thead><tbody>
+            ${zones.zones.map((z) => html`<tr><td><strong>${z.zone}</strong></td><td>${z.name}</td><td class="num tabular">${z.from}–${z.to} bpm</td></tr>`)}
+          </tbody></table>
+          <p class="tiny muted mt-8">Die Zonen stehen auch an jeder Einheit deines Trainingsplans. HFmax ist eine Schätzung nach Alter (${zones.age} Jahre); ein Leistungstest ist genauer.</p>
+        </section>
+
         <section class="card">
           <div class="card-header"><div><h3>Body-Mass-Index</h3><div class="sub">Gewicht im Verhältnis zur Größe</div></div></div>
           <div class="stat-value">${num(body.bmi, 1)}</div>
@@ -262,6 +318,19 @@ export async function bodyPage({ query: q }) {
         </section>
       </div>`);
 
+    const tk = tokens();
+    if (load.series.length) {
+      lineChart($('#load-chart', content), {
+        labels: load.series.map((p) => dayMonth(p.date)),
+        series: [
+          { label: 'Akut', data: load.series.map((p) => p.acute), color: tk.series(1), fill: false },
+          { label: 'Chronisch', data: load.series.map((p) => p.chronic), color: tk.series(2), fill: false },
+        ],
+        unit: 'Punkte',
+        decimals: 1,
+        beginAtZero: true,
+      });
+    }
     lineChart($('#energy-chart', content), {
       labels: energy.history.map((h) => dayMonth(h.date)),
       series: [{ label: 'Energielevel', data: energy.history.map((h) => h.value), color: tokens().series(1) }],
@@ -284,6 +353,19 @@ export async function bodyPage({ query: q }) {
           <p class="small muted mt-16">Die Datei wird direkt in deinem Browser ausgewertet. An den Server gehen nur Tageswerte (z. B. Schritte pro Tag), nicht die Rohdaten. Doppelte Importe sind kein Problem: Werte werden pro Tag ersetzt, Trainings erkannt. Manuell eingetragene Werte bleiben erhalten.</p>
           <p class="small muted mt-8">Keine Apple Watch zur Hand? <code>npm run sample:health</code> erzeugt eine Beispieldatei im Ordner <code>beispieldaten</code>.</p>
         </section>
+        <section class="card span-2" data-gpx>
+          <div class="card-header"><div><h2>GPX von Sportuhren</h2><div class="sub">Garmin, Polar, Suunto, Coros oder Strava: Aktivität als GPX exportieren und hier ablegen</div></div>${icon('footprints')}</div>
+          <div class="grid grid-2" style="align-items:start">
+            <label class="dropzone" data-gpx-drop>
+              ${icon('upload')}
+              <strong>.gpx-Dateien hierher ziehen</strong>
+              <span class="small">oder klicken (mehrere Dateien möglich)</span>
+              <input type="file" accept=".gpx,application/gpx+xml" multiple class="visually-hidden" data-gpx-file>
+            </label>
+            <div class="small muted">Distanz, Dauer, Ø-Puls und Höhenmeter werden im Browser berechnet. FitTrack legt daraus ein Training an und hakt eine passende Plan-Einheit am selben Tag automatisch ab. Doppelte Dateien werden erkannt.</div>
+          </div>
+          <div data-gpx-state class="mt-16"></div>
+        </section>
         <section class="card" data-import>
           <div class="field" style="margin-bottom:14px">
             <label for="imp-range">Zeitraum</label>
@@ -302,6 +384,49 @@ export async function bodyPage({ query: q }) {
           <div data-import-state class="mt-16"></div>
         </section>
       </div>`);
+
+    // ---------------------------------------------------------- GPX (F16)
+    const gpxState = $('[data-gpx-state]', content);
+    const gpxDrop = $('[data-gpx-drop]', content);
+    let gpxResults = null;
+    const handleGpx = async (files) => {
+      if (!files?.length) return;
+      gpxDrop.classList.add('is-loading');
+      try {
+        const { results, errors } = await parseGpxFiles(files);
+        gpxResults = results;
+        render(gpxState, html`
+          ${errors.map((m) => html`<div class="mt-4">${status('warning', m)}</div>`)}
+          ${results.length ? html`<div class="gpx-list">${results.map((r) => html`<div class="gpx-item">
+            ${routeSvg(r.route)}
+            <div class="stack" style="gap:4px">
+              <strong>${r.workout.name ?? SPORTS[r.workout.sport]}</strong>
+              <span class="small">${dateMedium(r.workout.date)} · ${SPORTS[r.workout.sport]}</span>
+              <span class="small tabular">${num(r.workout.distanceKm, 1)} km · ${r.workout.durationMin} min${r.workout.avgHr ? ` · Ø ${r.workout.avgHr} bpm` : ''}${r.stats.ascentM ? ` · ${num(r.stats.ascentM)} hm` : ''}</span>
+            </div></div>`)}</div>
+            <button type="button" class="btn btn-primary mt-12" data-gpx-upload>${icon('upload', 'icon icon-sm')} ${results.length === 1 ? 'Training importieren' : `${results.length} Trainings importieren`}</button>` : ''}`);
+      } catch (err) {
+        render(gpxState, status('critical', err.message));
+      } finally {
+        gpxDrop.classList.remove('is-loading');
+      }
+    };
+    gpxDrop.addEventListener('dragover', (e) => { e.preventDefault(); gpxDrop.classList.add('over'); });
+    gpxDrop.addEventListener('dragleave', () => gpxDrop.classList.remove('over'));
+    gpxDrop.addEventListener('drop', (e) => { e.preventDefault(); gpxDrop.classList.remove('over'); handleGpx(e.dataTransfer.files); });
+    $('[data-gpx-file]', content).addEventListener('change', (e) => handleGpx(e.target.files));
+    gpxState.addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-gpx-upload]');
+      if (!btn || !gpxResults) return;
+      await busy(btn, async () => {
+        try {
+          const r = await uploadGpxWorkouts(gpxResults);
+          render(gpxState, html`${status('good', 'Import abgeschlossen')}
+            <p class="small mt-8">${r.workouts.inserted} neu, ${r.workouts.duplicates} schon vorhanden${r.sessionsCompleted ? `, ${r.sessionsCompleted} Plan-Einheit(en) abgehakt` : ''}.</p>`);
+          gpxResults = null;
+        } catch (err) { toastError(err); }
+      });
+    });
 
     const state = $('[data-import-state]', content);
     const dropzone = $('[data-dropzone]', content);

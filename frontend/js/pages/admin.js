@@ -4,10 +4,11 @@
  */
 import { $, html, render } from '../lib/dom.js';
 import { get, patch } from '../lib/api.js';
-import { dateMedium, num } from '../lib/format.js';
+import { dateMedium, dayMonth, num } from '../lib/format.js';
 import { state } from '../lib/state.js';
 import { mountPage, pageHeader } from '../ui/layout.js';
-import { emptyState, loadingBlock, meter, status } from '../ui/components.js';
+import { bindChartTables, chartCard, emptyState, loadingBlock, meter, status } from '../ui/components.js';
+import { barChart, destroyCharts, tokens } from '../ui/charts.js';
 import { busy, confirmDialog, toast, toastError } from '../ui/feedback.js';
 import { icon } from '../ui/icons.js';
 
@@ -17,6 +18,34 @@ const STATUS = {
   rejected: ['critical', 'Abgelehnt'],
   revoked: ['critical', 'Entzogen'],
 };
+const KIND_LABEL = { training_plan: 'Trainingspläne', meal_plan: 'Essenspläne', chat: 'KI-Coach', briefing: 'Kurzmeldung', food_parse: 'Freitext-Tagebuch' };
+
+function uptime(seconds) {
+  const d = Math.floor(seconds / 86400);
+  const h = Math.floor((seconds % 86400) / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  return d ? `${d} T ${h} h` : h ? `${h} h ${m} min` : `${m} min`;
+}
+
+const mb = (bytes) => `${num(bytes / (1024 * 1024), 1)} MB`;
+
+function systemCard(sys) {
+  return html`<section class="card">
+    <div class="card-header"><div><h2>Systemstatus</h2><div class="sub">${sys.server} · Java ${sys.java}</div></div>
+      ${sys.warnings.length ? status('warning', `${sys.warnings.length} Hinweis${sys.warnings.length === 1 ? '' : 'e'}`) : status('good', 'Läuft')}</div>
+    <table class="table"><tbody>
+      <tr><td class="muted">Version</td><td class="num">${sys.version}${sys.commit ? html` · <code>${sys.commit}</code>` : ''}</td></tr>
+      ${sys.buildTime ? html`<tr><td class="muted">Gebaut</td><td class="num">${new Date(sys.buildTime).toLocaleString('de-DE')}</td></tr>` : ''}
+      <tr><td class="muted">Laufzeit</td><td class="num">${uptime(sys.uptimeSeconds)} (seit ${new Date(sys.startedAt).toLocaleString('de-DE')})</td></tr>
+      <tr><td class="muted">Datenbank</td><td class="num">${mb(sys.databaseBytes)}</td></tr>
+      <tr><td class="muted">Arbeitsspeicher</td><td class="num">${num(sys.memoryUsedMb)} von ${num(sys.memoryMaxMb)} MB</td></tr>
+      <tr><td class="muted">Aktive Sitzungen</td><td class="num">${num(sys.activeSessions)}</td></tr>
+      <tr><td class="muted">Zugriff</td><td class="num">${sys.localOnly ? 'nur dieser Rechner' : 'Netzwerk'} · Cookies ${sys.secureCookies ? 'nur HTTPS' : 'auch HTTP'} · Log ${sys.logLevel}</td></tr>
+    </tbody></table>
+    ${sys.warnings.length ? html`<ul class="checks mt-12">${sys.warnings.map((w) => html`<li class="status-warning">${icon('alert-triangle')}<div class="small">${w}</div></li>`)}</ul>` : ''}
+  </section>`;
+}
+
 const FILTERS = [
   { key: 'all', label: 'Alle' },
   { key: 'pending', label: 'Wartend' },
@@ -32,6 +61,7 @@ export async function adminPage() {
   }
   let data;
   let filter = 'all';
+  bindChartTables(page);
 
   function userActions(u) {
     if (u.role === 'admin') return html`<span class="tiny muted">Admin</span>`;
@@ -82,15 +112,36 @@ export async function adminPage() {
             ${ai.configured ? status('good', 'API-Key hinterlegt') : status('warning', 'Kein API-Key')}</div>
           ${ai.configured
             ? html`<p class="small">Modell <strong>${ai.modelLabel}</strong> (${ai.model}), Effort <strong>${ai.effort}</strong>. Standardlimit pro Nutzer: ${num(ai.defaultMonthlyLimit)} Tokens/Monat, höchstens ${ai.dailyPlanLimit} Plan-Generierungen pro Tag.</p>`
-            : html`<p class="small">Trage <code>ANTHROPIC_API_KEY</code> in die Datei <code>.env</code> ein und starte den Server neu. Bis dahin nutzen freigegebene Nutzer den Vorlagen-Generator und den Demo-Coach.</p>`}
+            : html`<p class="small">Trage <code>ANTHROPIC_API_KEY</code> in <code>~/.fittrack/fittrack.properties</code> ein und starte Tomcat neu. Bis dahin nutzen freigegebene Nutzer den Vorlagen-Generator und den Demo-Coach.</p>`}
         </section>
         <section class="card">
           <div class="card-header"><div><h2>Lebensmittel-API</h2></div>
             ${data.food.usda.configured ? status('good', 'API-Key hinterlegt') : status('warning', 'Kein API-Key')}</div>
           ${data.food.usda.configured
             ? html`<p class="small"><strong>${data.food.usda.label}</strong> ergänzt die Suche um englische Einträge (gemeinfrei, 1.000 Anfragen pro Stunde). Deutsche Suchbegriffe werden automatisch übersetzt.</p>`
-            : html`<p class="small">Trage <code>USDA_API_KEY</code> in die Datei <code>.env</code> ein und starte den Server neu. Bis dahin sucht FitTrack nur in der eigenen Lebensmitteldatenbank.</p>`}
+            : html`<p class="small">Trage <code>USDA_API_KEY</code> in <code>~/.fittrack/fittrack.properties</code> ein und starte Tomcat neu. Bis dahin sucht FitTrack nur in der eigenen Lebensmitteldatenbank.</p>`}
         </section>
+      </div>
+
+      <div class="grid grid-3 mt-16" style="align-items:start">
+        <div class="span-2">${chartCard({
+          id: 'usage-chart',
+          title: 'Tokenverbrauch pro Tag',
+          sub: 'Letzte 30 Tage, Eingabe + Ausgabe, nach Modell',
+          height: 'md',
+          legendItems: data.byDay.models.map((m, i) => ({ label: m.label, color: `var(--series-${i + 1})` })),
+          table: {
+            head: ['Tag', ...data.byDay.models.map((m) => m.label), 'Anfragen'],
+            rows: [...data.byDay.days].reverse().filter((d) => d.requests).map((d) => [dateMedium(d.date), ...data.byDay.models.map((m) => num(d.tokens[m.id] ?? 0)), num(d.requests)]),
+          },
+        })}
+        <section class="card mt-16">
+          <div class="card-header"><div><h3>Nach Funktion</h3><div class="sub">Diesen Monat</div></div></div>
+          ${data.byKind.length ? html`<table class="table"><thead><tr><th>Funktion</th><th class="num">Anfragen</th><th class="num">Tokens</th></tr></thead><tbody>
+            ${data.byKind.map((k) => html`<tr><td>${KIND_LABEL[k.kind] ?? k.kind}</td><td class="num">${num(k.requests)}</td><td class="num">${num(k.input + k.output)}</td></tr>`)}
+          </tbody></table>` : html`<p class="small muted">Noch keine Nutzung in diesem Monat.</p>`}
+        </section></div>
+        ${systemCard(data.system)}
       </div>
 
       <section class="section">
@@ -129,14 +180,29 @@ export async function adminPage() {
             </tr>`;
           })}</tbody>
         </table></div></div>
-        <p class="tiny muted mt-8">Leeres Limit = Standardwert aus der .env (${num(ai.defaultMonthlyLimit)} Tokens). Das Limit gilt pro Kalendermonat und umfasst alle KI-Funktionen (Pläne und Coach).</p>
+        <p class="tiny muted mt-8">Leeres Limit = Standardwert aus fittrack.properties (${num(ai.defaultMonthlyLimit)} Tokens). Das Limit gilt pro Kalendermonat und umfasst alle KI-Funktionen (Pläne und Coach).</p>
       </section>`);
+  }
+
+  function mountChart() {
+    const canvas = $('#usage-chart', page);
+    if (!canvas) return;
+    const t = tokens();
+    const days = data.byDay.days;
+    barChart(canvas, {
+      labels: days.map((d) => dayMonth(d.date)),
+      series: data.byDay.models.map((m, i) => ({ label: m.label, data: days.map((d) => d.tokens[m.id] ?? 0), color: t.series(i + 1) })),
+      unit: 'Tokens',
+      stacked: true,
+    });
   }
 
   async function load() {
     try {
       data = await get('/admin/overview');
+      destroyCharts(page);
       renderPage();
+      mountChart();
     } catch (err) {
       toastError(err);
     }
@@ -147,7 +213,10 @@ export async function adminPage() {
     const filterBtn = e.target.closest('[data-filter]');
     if (filterBtn) {
       filter = filterBtn.dataset.filter;
-      return renderPage();
+      destroyCharts(page);
+      renderPage();
+      mountChart();
+      return undefined;
     }
     const setBtn = e.target.closest('[data-set]');
     if (setBtn) {
@@ -178,4 +247,5 @@ export async function adminPage() {
   });
 
   await load();
+  return () => destroyCharts(page);
 }

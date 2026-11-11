@@ -7,6 +7,7 @@ import { del, get, patch, query, streamPost } from '../lib/api.js';
 import { dateMedium, dateShort, duration, monthYear, num, relativeDay, weekdayShort } from '../lib/format.js';
 import { loadAiStatus, loadTrainingMeta } from '../lib/state.js';
 import { navigate, setQuery } from '../lib/router.js';
+import { saveOfflinePlan } from '../lib/offline.js';
 import { mountPage, pageHeader } from '../ui/layout.js';
 import { barChart, destroyCharts, tokens } from '../ui/charts.js';
 import {
@@ -354,6 +355,7 @@ export async function planPage({ params, query: q }) {
 
   try {
     plan = (await get(`/training/plans/${id}`)).plan;
+    saveOfflinePlan(plan);
   } catch (err) {
     render(main, html`<div class="card">${emptyState({ iconName: 'alert-circle', title: 'Plan nicht gefunden', text: err.message, action: html`<a class="btn" href="#/training">Zur Übersicht</a>` })}</div>`);
     return undefined;
@@ -368,7 +370,74 @@ export async function planPage({ params, query: q }) {
 
   async function reload() {
     plan = (await get(`/training/plans/${id}`)).plan;
+    saveOfflinePlan(plan);
     renderPage();
+  }
+
+  const canReplan = () => plan.origin === 'ai' && plan.status === 'active' && plan.params?.goal && (plan.eventDate ?? plan.endDate) >= today;
+
+  /** Hinweis, wenn der Plan zuletzt angepasst wurde oder viel ausgefallen ist (F5). */
+  function replanNotice() {
+    const last = plan.replans?.[plan.replans.length - 1];
+    const recent = plan.sessions.filter((s) => s.date < today && s.date >= addDays(today, -14));
+    const missed = recent.filter((s) => s.status !== 'done').length;
+    if (last && diffDays(last.at.slice(0, 10), today) <= 14) {
+      return html`<div class="notice mt-12">${status('good', `Am ${dateMedium(last.at.slice(0, 10))} an deinen Stand angepasst`)}<p class="small muted">${last.summary}</p></div>`;
+    }
+    if (canReplan() && recent.length >= 3 && missed / recent.length >= 0.5) {
+      return html`<div class="notice notice-warning mt-12 row-between wrap">${status('warning', `${missed} von ${recent.length} Einheiten der letzten zwei Wochen sind ausgefallen`)}
+        <button type="button" class="btn btn-sm btn-primary" data-act="replan">${icon('refresh', 'icon icon-sm')} Plan an den aktuellen Stand anpassen</button></div>`;
+    }
+    return '';
+  }
+
+  /** Druckansicht (F15): alle Wochen als kompakte Tabelle, Browser → Drucken / Als PDF sichern. */
+  function printView() {
+    const weeks = weekCount();
+    return html`<div class="print-plan" aria-hidden="true">
+      <h1>${plan.title}</h1>
+      <p>${dateMedium(plan.startDate)} – ${dateMedium(plan.endDate)}${plan.eventDate ? ` · Wettkampf ${dateMedium(plan.eventDate)}` : ''}</p>
+      <table><thead><tr><th>Woche</th>${WEEKDAYS.map((d) => html`<th>${d}</th>`)}</tr></thead>
+        <tbody>${Array.from({ length: weeks }, (_, w) => {
+          const ws = addDays(firstMonday(), w * 7);
+          const wm = plan.weeks?.find((x) => x.week === w + 1);
+          return html`<tr><th>${w + 1}<br><small>${dateShort(ws)}</small>${wm ? html`<br><small>${wm.phase}${wm.kind === 'recovery' ? ' · E' : ''}</small>` : ''}</th>
+            ${dateRange(ws, addDays(ws, 6)).map((d) => html`<td>${plan.sessions.filter((s) => s.date === d).map((s) => html`<div class="p-session">
+              <span class="p-box">${s.status === 'done' ? '✓' : ''}</span><strong>${s.title}</strong><br>${duration(s.durationMin)}${s.distanceKm ? ` · ${num(s.distanceKm, 1)} km` : ''} · ${INTENSITIES[s.intensity]?.zone ?? ''}</div>`)}</td>`)}</tr>`;
+        })}</tbody></table>
+      <p class="p-foot">FitTrack · Zonen: Z1–Z2 locker, Z3 mittel, Z4–Z5 hart · E = Entlastungswoche</p>
+    </div>`;
+  }
+
+  async function runReplan() {
+    const ok = await confirmDialog({
+      title: 'Plan an den aktuellen Stand anpassen?',
+      text: `Erledigte und ausgelassene Einheiten bleiben. Alle offenen Einheiten ab heute werden ersetzt: Die restlichen Wochen bis ${plan.eventDate ? 'zum Wettkampf' : 'zum Planende'} werden neu geplant – mit vorsichtigem Wiedereinstieg und, wenn zuletzt viel ausgefallen ist, eine Stufe leichter. Die Sicherheitsprüfung läuft wie bei einem neuen Plan.`,
+      confirmLabel: 'Neu planen',
+    });
+    if (!ok) return;
+    const ai = await loadAiStatus().catch(() => null);
+    render(main, progressPanel('Dein Plan wird angepasst …', ai?.mode === 'claude' ? 'Die KI plant die restlichen Wochen mit deinem bisherigen Verlauf.' : 'Der Vorlagen-Generator plant die restlichen Wochen.'));
+    const startedAt = Date.now();
+    const timer = setInterval(() => updateProgress(main, {}, startedAt), 1000);
+    const controller = new AbortController();
+    main.querySelector('[data-cancel]').addEventListener('click', () => controller.abort());
+    try {
+      const last = await streamPost(`/training/plans/${id}/replan`, {}, (ev) => {
+        if (ev.type === 'progress') updateProgress(main, ev, startedAt);
+      }, { signal: controller.signal });
+      plan = last.plan;
+      toast(plan.fallbackReason ? `Plan angepasst (ohne KI): ${plan.fallbackReason}` : 'Plan an deinen aktuellen Stand angepasst.', 'success');
+      view = 'week';
+      weekIndex = Math.max(0, Math.floor(diffDays(firstMonday(), today) / 7));
+    } catch (err) {
+      if (err.name !== 'AbortError') toastError(err);
+      else toast('Anpassung abgebrochen.');
+      plan = (await get(`/training/plans/${id}`)).plan;
+    } finally {
+      clearInterval(timer);
+      renderPage();
+    }
   }
 
   function header() {
@@ -382,7 +451,9 @@ export async function planPage({ params, query: q }) {
         lead: plan.summary,
         actions: html`
           <button type="button" class="btn" data-act="add">${icon('plus', 'icon icon-sm')} Einheit</button>
+          ${canReplan() ? html`<button type="button" class="btn" data-act="replan" title="Nach Krankheit oder Pause: restliche Wochen neu planen">${icon('refresh', 'icon icon-sm')} Anpassen</button>` : ''}
           <button type="button" class="btn" data-act="export">${icon('download', 'icon icon-sm')} Kalender</button>
+          <button type="button" class="btn btn-ghost btn-icon" data-act="print" aria-label="Plan drucken" title="Drucken / als PDF">${icon('printer')}</button>
           <button type="button" class="btn btn-ghost btn-icon" data-act="archive" aria-label="${plan.status === 'active' ? 'Plan archivieren' : 'Plan wieder aktivieren'}" title="${plan.status === 'active' ? 'Archivieren' : 'Wieder aktivieren'}">${icon(plan.status === 'active' ? 'archive' : 'refresh')}</button>
           <button type="button" class="btn btn-ghost btn-icon btn-danger" data-act="delete" aria-label="Plan löschen" title="Plan löschen">${icon('trash')}</button>`,
       })}
@@ -394,7 +465,8 @@ export async function planPage({ params, query: q }) {
         ${planSourceBadge(plan)}
         ${plan.status !== 'active' ? html`<span class="badge">Archiviert</span>` : ''}
       </div>
-      ${plan.fallbackReason ? html`<div class="notice notice-warning mt-12">${status('warning', 'Erstellt ohne KI')}<p class="small muted">${plan.fallbackReason} Deshalb hat der Vorlagen-Generator diesen Plan erstellt.</p></div>` : ''}`;
+      ${plan.fallbackReason ? html`<div class="notice notice-warning mt-12">${status('warning', 'Erstellt ohne KI')}<p class="small muted">${plan.fallbackReason} Deshalb hat der Vorlagen-Generator diesen Plan erstellt.</p></div>` : ''}
+      ${replanNotice()}`;
   }
 
   function weekView() {
@@ -566,7 +638,8 @@ export async function planPage({ params, query: q }) {
         </div>
         ${part.nav}
       </div>
-      ${part.body}`);
+      ${part.body}
+      ${printView()}`);
     part.mount?.();
   }
 
@@ -605,6 +678,12 @@ export async function planPage({ params, query: q }) {
       openAddSessionModal(plan, { date: suggested < plan.startDate ? plan.startDate : suggested, onSaved: reload });
     } else if (act === 'export') {
       openExportModal(plan);
+    } else if (act === 'replan') {
+      await runReplan();
+    } else if (act === 'print') {
+      document.body.classList.add('printing-plan');
+      window.print();
+      document.body.classList.remove('printing-plan');
     } else if (act === 'archive') {
       try {
         await patch(`/training/plans/${id}`, { status: plan.status === 'active' ? 'archived' : 'active' });
