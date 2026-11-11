@@ -1,0 +1,174 @@
+FitTrack (Java) – Erweiterungsvorschläge für die Anwendung
+===========================================================
+
+Stand: 10.11.2026. Ergänzt die Datei Verbesserungsvorschlaege.txt (Code,
+Betrieb, Doku) um Ideen für neue Funktionen, die die Anwendung in einer
+Vorführung besser aussehen lassen. Vorher geprüft, was es schon gibt
+(Umfangsdiagramm im Plan, Drag & Drop im Dashboard, .ics-Export, „wie
+gestern“ kopieren), damit nichts doppelt ist.
+
+Aufwand: klein = Stunden, mittel = 1–2 Tage, groß = mehr.
+Die Nummern F1–F20 dienen zur Auswahl.
+
+
+TEIL A: FEATURES, DIE IN EINER VORFÜHRUNG AM MEISTEN HERMACHEN
+---------------------------------------------------------------
+
+F1. Barcode-Scanner mit Open Food Facts (mittel)
+    Produkt mit der Handykamera scannen → Nährwerte aus Open Food Facts
+    (kostenlos, ohne Key, deutsche Markenprodukte) → direkt ins Tagebuch.
+    Schließt die im README genannte Lücke „USDA kennt keine deutschen
+    Produkte“ und passt in die bestehende Anbieter-Struktur
+    (mock:/usda:/custom: → neu off:<EAN>, Cache in food_cache).
+    Scannen per BarcodeDetector-API (Chrome), Eingabefeld als Fallback.
+    Hinweis: Kamera braucht HTTPS oder localhost; auf dem Laptop mit Webcam
+    geht es direkt, auf dem Handy im WLAN (HTTP) nicht.
+
+F2. Tagebucheintrag in natürlicher Sprache, optional per Sprache (mittel)
+    „Zwei Eier, eine Scheibe Vollkornbrot und 200 g Skyr“ → die KI ordnet
+    das per Structured Output den Lebensmitteln der Datenbank zu (dasselbe
+    Schema-Muster wie beim Essensplan: foodId als Enum, Gramm als Zahl) →
+    Vorschau → speichern. Mit der Web-Speech-API (Chrome) auch gesprochen.
+    Ohne API-Key ein einfacher Stichwort-Abgleich als Demo-Modus.
+    Zeigt die Architektur „KI wählt, Server rechnet“ an einem zweiten
+    Beispiel.
+
+F3. Einkaufsliste aus dem Essensplan (klein)
+    Alle Zutaten der 7 Tage zusammenrechnen, nach Kategorie gruppieren
+    (Lebensmittel haben Kategorien), Häkchen zum Abhaken, Kopieren als Text
+    oder Teilen über die Web-Share-API auf dem Handy. Die Daten liegen
+    komplett vor; praktischer Nutzen, den jeder sofort versteht.
+
+F4. Kalender-Abo statt Datei (klein bis mittel)
+    Zusätzlich zum .ics-Download eine geheime Abo-Adresse pro Nutzer
+    (webcal://…/api/calendar/<token>.ics). Apple Kalender oder Google
+    Kalender abonnieren sie; der Plan erscheint auf dem Handy und
+    aktualisiert sich bei Änderungen. Serverseitig: Token-Authentifizierung
+    ohne Cookie, Token nur gehasht gespeichert (wie die Sitzungen).
+    Für Google muss der Server erreichbar sein; Apple Kalender auf demselben
+    Mac funktioniert mit localhost.
+
+F5. Plan anpassen nach Ausfall („Replan“) (mittel)
+    Krank gewesen, zwei Wochen ausgelassen: Knopf „Plan an den aktuellen
+    Stand anpassen“ → die restlichen Wochen werden neu geplant, erledigte
+    Einheiten und der Wettkampftermin bleiben. Die KI bekommt den bisherigen
+    Verlauf als Kontext, die Sicherheitsprüfung läuft wie immer, der
+    Vorlagen-Generator springt ein. Zeigt KI + Prüfung + Fallback an einem
+    realistischen Szenario.
+
+F6. Persönliche Pulszonen und Zielzeit-Prognose (klein)
+    Die Einheiten sagen heute „Z2“; mit HFmax (schon berechnet:
+    208 − 0,7 × Alter) und Ruhepuls (vorhanden) werden daraus konkrete
+    Werte („Z2 = 128–142 bpm“, Karvonen-Formel), angezeigt an jeder
+    Einheit. Dazu eine Wettkampf-Prognose aus den besten letzten Trainings
+    (Riegel-Formel: T2 = T1 × (D2/D1)^1,06) im Ziel-Countdown-Widget:
+    „Prognose Halbmarathon 1:52 h“.
+
+F7. Trainingslast-Trend und „Insights“ (klein bis mittel)
+    Akute (7 Tage) zu chronischer (28 Tage) Belastung als Verhältnis mit
+    Ampel (0,8–1,3 = gut, > 1,5 = Verletzungsrisiko), als Diagramm und
+    Dashboard-Widget; die Belastungspunkte gibt es schon (trainingLoad).
+    Dazu automatisch gefundene Zusammenhänge aus den eigenen Daten:
+    „An Tagen mit über 7 h Schlaf liegt dein Energielevel im Schnitt
+    12 Punkte höher“ (einfache Korrelation, nur anzeigen ab 14 Daten-
+    punkten). Mit den 90 Tagen Demo-Daten gibt das sofort Ergebnisse.
+
+F8. Zielgewicht mit Prognose (klein)
+    Zielgewicht im Profil, Trend aus den letzten 28 Tagen (lineare
+    Regression) → „Bei −0,3 kg/Woche erreichst du 78 kg am 12.01.“ als
+    Widget und Linie im Gewichtsdiagramm. Wenige Zeilen, sehr sichtbar.
+
+F9. Installierbare App (PWA) mit Offline-Ansicht (mittel)
+    Das Manifest gibt es schon, ein Service Worker fehlt. Mit ihm lässt
+    sich FitTrack auf dem Handy „installieren“ (eigenes Icon, Vollbild) und
+    der Plan ist auch ohne Netz lesbar (nur App-Hülle und zuletzt geladener
+    Plan werden gecacht, keine Gesundheitsdaten dauerhaft; API-Antworten
+    bleiben no-store). Webpack erzeugt die Dateiliste mit Hash beim Bauen.
+    Service Worker brauchen HTTPS oder localhost.
+
+F10. Tägliche Kurzmeldung des Coaches auf dem Dashboard (klein; mit KI mittel)
+    Ein Satz pro Tag, der alle Module verbindet: „Energielevel 82, geplant
+    sind 45 min Intervalle, das passt. Gestern lagst du 300 kcal unter dem
+    Ziel.“ Zuerst regelbasiert (kostet keine Tokens), optional von Claude
+    formuliert. Guter Einstieg in jede Vorführung.
+
+F11. Coach darf Vorschläge umsetzen, mit Bestätigung (mittel)
+    Heute liest der Coach nur. Neu: Er schlägt eine Aktion strukturiert vor
+    („Langen Lauf auf Sonntag verschieben?“), die Oberfläche zeigt eine
+    Bestätigungskarte, und erst der Klick ruft die normale API auf. Die KI
+    schreibt nie selbst in die Datenbank. Starkes Beispiel für „Mensch
+    bestätigt, KI schlägt vor“.
+
+
+TEIL B: NUTZERFÜHRUNG UND VORFÜHRBARKEIT
+----------------------------------------
+
+F12. Demo-Daten per Knopf und Rundgang (klein bis mittel)
+    „Beispieldaten in mein Konto laden“ und „Zurücksetzen“ im Profil (die
+    Logik aus SeedDemo gibt es schon) statt Kommandozeile; dazu ein kurzer
+    Rundgang beim ersten Login (fünf Hinweise: Dashboard, Training,
+    Körperdaten, Ernährung, Coach), selbst gebaut ohne Bibliothek.
+
+F13. „Zuletzt verwendet“ und Favoriten bei Lebensmitteln (klein)
+    Vor der Suche die häufigsten Lebensmittel der letzten 30 Tage anzeigen
+    (aus dem eigenen Tagebuch berechnet). Ein Eintrag braucht dann zwei
+    Klicks; die App wirkt in der Vorführung deutlich flüssiger.
+
+F14. „Wie wird das berechnet?“ (klein)
+    Erklärkarten an Energielevel, Fitnessalter, Kalorienziel und KCAL
+    Battery mit Formel und Quelle (steht alles im README). Prüfer fragen
+    genau das, und die App beantwortet es dann selbst.
+
+F15. Druckansicht des Plans (klein)
+    Ein Druck-Stylesheet gibt es nur rudimentär. Eine saubere Wochentabelle
+    zum Ausdrucken (Browser → PDF) ist schnell gemacht und bei Trainings-
+    plänen üblich.
+
+F16. GPX-Import von Sportuhren (mittel)
+    Garmin, Polar, Strava exportieren GPX. Im Browser auswerten wie beim
+    Apple-Health-Import (Worker): Distanz per Haversine, Dauer,
+    Durchschnittspuls → Training anlegen und passende Plan-Einheit abhaken.
+    Optional eine Karte der Strecke (Leaflet + OpenStreetMap); das braucht
+    eine Lockerung der Content-Security-Policy für die Kartenkacheln.
+
+
+TEIL C: SICHERHEIT UND VERWALTUNG (gut für die Diskussion in der Präsentation)
+------------------------------------------------------------------------------
+
+F17. Passwort vergessen über Wiederherstellungscodes (klein bis mittel)
+    Die bekannte Lücke „kein Passwort vergessen“ lässt sich ohne E-Mail
+    schließen: Bei der Registrierung bekommt man 8 Einmalcodes (gehasht
+    gespeichert). Das geht, weil die Daten mit dem Master-Key verschlüsselt
+    sind, nicht mit dem Passwort – ein Reset verliert keine Daten. Dieser
+    Punkt ist selbst ein gutes Argument in der Vorführung.
+
+F18. Zwei-Faktor-Anmeldung (TOTP) und Geräteübersicht (mittel)
+    TOTP nach RFC 6238 ist etwa 40 Zeilen Java, der QR-Code wird im Browser
+    erzeugt; Google Authenticator & Co. funktionieren sofort. Dazu
+    „Angemeldete Geräte“ im Profil (Tabelle sessions um Gerät und letzte
+    Nutzung ergänzen) mit Abmelden einzelner Geräte.
+
+F19. Admin-Bereich mit Diagrammen und Systemstatus (klein)
+    Tokenverbrauch pro Tag und Modell als Diagramm (Daten liegen in
+    ai_usage), dazu Systemstatus: Version, Datenbankgröße, Laufzeit, ob
+    API-Key und USDA konfiguriert sind. Macht den Admin-Bereich vorführbar
+    statt nur funktional.
+
+F20. Trainer-Zugang (groß, optional)
+    Ein Nutzer gibt einer zweiten Person Lesezugriff auf Pläne und
+    Trainings. Erweiterung des Rollenmodells und der Mandantentrennung,
+    entsprechend heikel; nur sinnvoll, wenn eine Geschichte dazu erzählt
+    werden soll.
+
+
+VORSCHLAG FÜR EIN DEMO-PAKET (Vorführung von 10–15 Minuten)
+-----------------------------------------------------------
+
+F12  Demo-Daten per Knopf – die Vorführung sieht sofort voll aus
+F10  Kurzmeldung des Coaches – Einstieg, zeigt die Verknüpfung der Module
+F1 oder F2  ein KI- bzw. Kamera-Moment, den sich alle merken
+F3   Einkaufsliste – praktischer Nutzen
+F6 + F8  kleine, sichtbare Berechnungen (Pulszonen, Prognosen)
+F17  ein Sicherheitsargument (Wiederherstellungscodes)
+
+Zusammen etwa eine Woche Arbeit; jedes Teil ist einzeln fertigstellbar.

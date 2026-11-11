@@ -1,0 +1,1 @@
+try{var theme=localStorage.getItem("fittrack-theme");"light"!==theme&&"dark"!==theme||document.documentElement.setAttribute("data-theme",theme)}catch(t){}

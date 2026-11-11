@@ -1,0 +1,17 @@
+# Maven
+target/
+.mvn/wrapper/maven-wrapper.jar
+
+# Frontend-Build
+frontend/node_modules/
+
+# IDE / Betriebssystem
+.idea/workspace.xml
+.idea/shelf/
+*.iml
+.DS_Store
+
+# Geheimnisse und Daten liegen NICHT im Projekt, sondern in ~/.fittrack/
+.env
+*.db
+*.db-*

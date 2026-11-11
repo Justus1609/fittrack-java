@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  FitTrack – Deployment-Beschreibung (Servlet 4.0, Tomcat 9).
+
+  Servlets, Filter und Listener sind per Annotation registriert (@WebServlet, @WebFilter, @WebListener).
+  Hier steht nur, was Annotationen nicht leisten können, vor allem die Reihenfolge der Filter:
+  Bei @WebFilter ist sie laut Spezifikation nicht festgelegt, die <filter-mapping>-Einträge unten bestimmen sie.
+-->
+<web-app xmlns="http://xmlns.jcp.org/xml/ns/javaee"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://xmlns.jcp.org/xml/ns/javaee http://xmlns.jcp.org/xml/ns/javaee/web-app_4_0.xsd"
+         version="4.0"
+         metadata-complete="false">
+
+  <display-name>FitTrack</display-name>
+
+  <!-- Die Anmeldung läuft über ein eigenes Sitzungs-Cookie. HttpSession wird nicht benutzt;
+       falls doch einmal eine entsteht, nie die Sitzungs-ID in URLs schreiben. -->
+  <session-config>
+    <session-timeout>1</session-timeout>
+    <cookie-config>
+      <http-only>true</http-only>
+    </cookie-config>
+    <tracking-mode>COOKIE</tracking-mode>
+  </session-config>
+
+  <!--
+    Reihenfolge der Filter (entspricht der Middleware-Kette in server/app.js):
+      1. LocalOnlyFilter        nur Anfragen von diesem Rechner (Original lauscht nur auf 127.0.0.1)
+      2. SecurityHeadersFilter  Sicherheits-Header inkl. Content-Security-Policy (helmet)
+      3. ApiBaseFilter          Cache-Control: no-store, JSON-Body lesen (max. 2 MB), Fehler als JSON
+      4. SessionFilter          Sitzungs-Cookie → angemeldeter Nutzer (loadSession)
+      5. CsrfFilter             Origin-Prüfung und JSON-Pflicht für ändernde Anfragen (requireSameOrigin)
+      6. AuthFilter             Anmeldung nötig, außer /api/auth/* und GET /api/health (requireAuth)
+      7. RateLimitFilter        Login/Registrierung, KI-Coach, Lebensmittelsuche
+      8. AdminFilter            /api/admin/* nur für Admins (requireAdmin)
+  -->
+  <filter-mapping>
+    <filter-name>LocalOnlyFilter</filter-name>
+    <url-pattern>/*</url-pattern>
+  </filter-mapping>
+  <filter-mapping>
+    <filter-name>SecurityHeadersFilter</filter-name>
+    <url-pattern>/*</url-pattern>
+  </filter-mapping>
+  <filter-mapping>
+    <filter-name>ApiBaseFilter</filter-name>
+    <url-pattern>/api/*</url-pattern>
+  </filter-mapping>
+  <filter-mapping>
+    <filter-name>SessionFilter</filter-name>
+    <url-pattern>/api/*</url-pattern>
+  </filter-mapping>
+  <filter-mapping>
+    <filter-name>CsrfFilter</filter-name>
+    <url-pattern>/api/*</url-pattern>
+  </filter-mapping>
+  <filter-mapping>
+    <filter-name>AuthFilter</filter-name>
+    <url-pattern>/api/*</url-pattern>
+  </filter-mapping>
+  <filter-mapping>
+    <filter-name>RateLimitFilter</filter-name>
+    <url-pattern>/api/*</url-pattern>
+  </filter-mapping>
+  <filter-mapping>
+    <filter-name>AdminFilter</filter-name>
+    <url-pattern>/api/admin/*</url-pattern>
+  </filter-mapping>
+
+  <welcome-file-list>
+    <welcome-file>index.html</welcome-file>
+  </welcome-file-list>
+
+  <!-- Unbekannte Seiten: eigene Fehlerseite statt der Tomcat-Seite (die verrät die Server-Version).
+       API-Fehler (/api/...) antworten immer mit JSON und sind davon nicht betroffen. -->
+  <error-page>
+    <error-code>404</error-code>
+    <location>/404.html</location>
+  </error-page>
+
+  <mime-mapping>
+    <extension>webmanifest</extension>
+    <mime-type>application/manifest+json</mime-type>
+  </mime-mapping>
+</web-app>

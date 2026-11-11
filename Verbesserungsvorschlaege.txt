@@ -1,0 +1,265 @@
+FitTrack (Java) – Verbesserungsvorschläge
+==========================================
+
+Stand: 10.11.2026, nach Abschluss der Portierung (Phasen 0–7).
+Grundlage: Durchsicht des Codes und Messungen am laufenden Tomcat 9.0.123
+(Logs, Fehlerseiten, Threads, HTTP-Header). Mit „(geprüft)“ markierte Punkte
+sind konkret nachgewiesen, die übrigen sind Einschätzungen aus dem Code.
+Die Nummern dienen zur Auswahl („bitte 1, 5 und 18 umsetzen“).
+
+
+TEIL 1: ALLGEMEINE VERBESSERUNGEN (Projekt, Betrieb, Dokumentation)
+--------------------------------------------------------------------
+
+Projekt und Prozess
+
+ 1. Kein Git-Repository, keine Lizenz (geprüft)
+    fittrack-java/ ist nicht versioniert, die MIT-Lizenz des Originals fehlt.
+    Vorschlag: git init mit erstem Commit, LICENSE.txt übernehmen, dazu eine
+    kleine CI (z. B. GitHub Actions mit ./mvnw verify), damit die 73 Tests bei
+    jeder Änderung laufen.
+
+ 2. Echter Browser-Test fehlt
+    Der End-to-End-Test stellt die Browser-Anfragen mit curl nach. Nicht
+    geprüft sind Hash-Routing, Chart.js, der Web Worker des Apple-Health-
+    Imports und das Nachladen von Chunks unter /fittrack-java/.
+    Vorschlag: einmaliger Klick-Durchlauf im Browser oder ein Playwright-
+    Smoke-Test (Registrieren, Plan erstellen, Einheit abhaken, Import).
+
+ 3. E2E-Skript liegt außerhalb des Projekts
+    Das curl-Skript mit 47 Prüfungen existiert nur in einem temporären
+    Verzeichnis. Es gehört als tools/e2e.sh ins Projekt.
+
+ 4. Doppeltes Frontend
+    frontend/ ist eine Kopie des Originals; nur lib/api.js und
+    pages/training-modals.js unterscheiden sich (geprüft). Zwei Kopien
+    driften auseinander. Vorschlag: eine Quelle festlegen (entweder die
+    Anpassungen als Patch-Skript auf das Original anwenden oder im README
+    frontend/ als maßgebliche Kopie erklären).
+
+Betrieb und Deployment
+
+ 5. Tomcat-Fehlerseite verrät die Version (geprüft)
+    DELETE /fittrack-java/css/style.css liefert Tomcats Standardseite mit
+    „Apache Tomcat/9.0.123“. Die API ist nicht betroffen (immer JSON),
+    statische Pfade schon.
+    Vorschlag: META-INF/context.xml mit ErrorReportValve
+    (showReport="false" showServerInfo="false") und eine Standard-
+    Fehlerseite (<error-page> ohne Code) in web.xml.
+
+ 6. Keine Caching-Header, keine Kompression (geprüft)
+    app.*.js (310 KB) kommt bei jedem Seitenaufruf unkomprimiert und ohne
+    Cache-Control. Die Dateinamen enthalten einen Hash und könnten ein Jahr
+    gecacht werden (immutable), index.html dagegen no-cache.
+    Vorschlag: Tomcats ExpiresFilter in web.xml; Kompression über den
+    Connector in server.xml oder vorkomprimierte Dateien aus Webpack.
+
+ 7. Konfiguration wird beim Start nicht geprüft
+    Ein Tippfehler in AI_EFFORT oder AI_MODEL fällt erst auf, wenn die
+    Claude-API mit 400 antwortet und der Vorlagen-Generator einspringt.
+    Vorschlag: beim Start validieren (erlaubte Werte, Limits > 0) und im
+    Log sowie im Admin-Bereich deutlich melden.
+
+ 8. Betrieb außerhalb von localhost ist nicht beschrieben
+    Hinter einem Reverse Proxy sehen LocalOnlyFilter und das Login-Rate-
+    Limit nur die Proxy-IP (alle Nutzer teilen sich ein Limit).
+    Vorschlag: Tomcats RemoteIpValve dokumentieren und einen README-
+    Abschnitt „Betrieb mit HTTPS/Proxy“ ergänzen.
+
+ 9. Backup und Datenübernahme
+    Master-Key und Datenbank müssen immer zusammen gesichert werden (bei
+    WAL zusätzlich die -wal/-shm-Dateien oder vorher ein Checkpoint).
+    Vorschlag: Backup-Skript und ein CLI-Befehl zum Übernehmen der Node-
+    Datenbank (DB_FILE + alter Master-Key); derzeit ist das Handarbeit.
+
+10. Versions- und Build-Info
+    GET /api/health und der Admin-Bereich könnten Version, Git-Commit und
+    Build-Zeit zeigen (Maven-Resource-Filtering). Beantwortet später die
+    Frage „welche WAR läuft da gerade?“.
+
+11. Komfortabler Start für Entwicklung
+    Ein Maven-Profil mit dem Cargo-Plugin (./mvnw -Pdev cargo:run) startet
+    Tomcat 9 direkt mit der WAR, ohne Kopieren nach webapps/. IntelliJ
+    Community hat keine Tomcat-Run-Konfiguration, dort hilft das besonders.
+
+12. Logging
+    Alles geht nach catalina.out. Ein eigener Logger-Eintrag für
+    de.fittrack in Tomcats logging.properties (eigene Datei, einstellbares
+    Level) erleichtert die Fehlersuche.
+
+Dokumentation
+
+13. API-Referenz
+    56 Endpunkte ohne zentrale Beschreibung. Eine OpenAPI-Datei
+    (docs/openapi.yaml) ist für Abgabe und Bewertung wertvoll und lässt sich
+    mit Swagger UI anzeigen.
+
+14. Architektur-Entscheidungen festhalten (ADRs)
+    Warum SDK statt HttpClient, warum ObjectNode statt Klassen, warum Pool +
+    Schreibsperre, warum Heartbeat beim Streaming. Genau diese Fragen kommen
+    bei einer Präsentation.
+
+15. Diagramm der Filterkette
+    Der Weg einer Anfrage durch die 8 Filter ist der Kern der Servlet-
+    Architektur; ein Sequenzdiagramm erklärt ihn schneller als web.xml.
+
+Zukunftssicherheit
+
+16. WAR ist 64 MB (geprüft)
+    Davon 41,5 MB Anthropic-SDK, 11,6 MB sqlite-jdbc (native Bibliotheken
+    für alle Plattformen), 6,9 MB BouncyCastle nur für scrypt, 3 MB
+    kotlin-reflect. Optionen:
+    a) SDK durch eigenen Client mit java.net.http ersetzen (−45 MB; das
+       SSE-Parsing ist überschaubar),
+    b) sqlite-jdbc nach $CATALINA_HOME/lib legen (−12 MB, löst auch Punkt 20),
+    c) scrypt selbst implementieren (~150 Zeilen über PBKDF2 + Salsa20/8,
+       −7 MB),
+    d) unbenutzte transitive SDK-Abhängigkeiten (jsonschema-generator,
+       swagger-annotations) ausschließen – vorher prüfen, ob das SDK sie zur
+       Laufzeit braucht.
+
+17. Jakarta vorbereiten
+    Tomcat 9 ist die letzte javax.servlet-Linie. Die Servlet-API-Nutzung ist
+    dünn (Filter, Servlets, Listener); die Umstellung auf Tomcat 10/11 ist
+    fast nur ein Paket-Rename, Tomcats Migration-Tool erledigt das sogar
+    automatisch aus der WAR. Ein README-Hinweis oder ein Maven-Profil genügt.
+
+
+TEIL 2: TECHNISCHE VERBESSERUNGEN (Code)
+----------------------------------------
+
+Nebenläufigkeit und Datenbank
+
+18. Mehrschritt-Änderungen laufen ohne Transaktion
+    Nur 4 Stellen nutzen Database.transaction (geprüft). Nicht atomar sind
+    z. B. upsertMetric (SELECT → INSERT), updateSession/updatePlan (lesen →
+    zusammenführen → schreiben), setSessionStatus (Workout anlegen + Einheit
+    ändern), deleteSession. Im Original war das unkritisch (eine synchrone
+    Verbindung); in Tomcat können zwei gleichzeitige Anfragen (Doppelklick
+    auf „Erledigt“) zwei Workouts für eine Einheit erzeugen.
+    Vorschlag: Service-Methoden mit mehreren Schritten in
+    Database.transaction kapseln.
+
+19. Viele kleine Abfragen pro Anfrage
+    Das Dashboard löst grob 80–90 SQL-Abfragen aus (energyHistory allein
+    7 × 8, UserContext wird mehrfach neu geladen und entschlüsselt);
+    /analytics/energy?days=60 kommt auf rund 500. Das Original hat dieselbe
+    Struktur, war aber mit better-sqlite3 im Prozess sehr schnell.
+    Vorschlag: pro Anfrage zwischenspeichern (UserContext, Messwerte eines
+    Zeitraums einmal laden) oder computeEnergy für einen Datumsbereich in
+    einem Rutsch berechnen.
+
+20. Thread bleibt beim Neu-Deployen zurück (geprüft)
+    UsdaProvider hält einen statischen java.net.http.HttpClient; nach dem
+    Redeploy liefen zwei HttpClient-SelectorManager-Threads, erst eine GC
+    hat den alten entfernt. Kein harter Leak, aber unsauber. Unter Java 17
+    gibt es kein close().
+    Vorschlag: OkHttp verwenden (liegt durch das SDK ohnehin in der WAR) und
+    im Listener schließen, oder den Client erst bei Bedarf anlegen. Ebenso
+    lädt sqlite-jdbc pro Deployment eine native Bibliothek; der Treiber
+    gehört eher nach $CATALINA_HOME/lib.
+
+21. Globale Schreibsperre
+    Database.transaction serialisiert alle Transaktionen JVM-weit. Für den
+    lokalen Betrieb richtig, sollte aber dokumentiert sein; alternativ
+    reicht SQLites busy_timeout mit BEGIN IMMEDIATE allein.
+
+22. Kein Statement-Cache; queryOne nimmt stillschweigend die erste Zeile
+    Beides harmlos, aber ein LIMIT 1 bzw. eine Prüfung auf mehrere Treffer
+    macht Fehler sichtbar.
+
+Streaming
+
+23. Synchrones Streaming belegt Tomcat-Threads
+    Eine Claude-Plan-Generierung hält einen Worker-Thread minutenlang
+    (Standard: 200 Threads). Asynchrone Servlets (asyncSupported=true) mit
+    eigenem Executor entkoppeln das.
+
+24. Heartbeat-Schreiber kann blockieren; Abbrüche werden als Fehler geloggt
+    NdjsonStream.write ist synchronized; liest ein Client nicht mehr, hängt
+    der gemeinsame Heartbeat-Thread und damit die Leerzeilen aller anderen
+    Streams. Ein tryLock mit Timeout pro Stream behebt das. Außerdem wird
+    ein Verbindungsabbruch (ClientAbortException) im ApiBaseFilter als
+    SEVERE mit Stacktrace geloggt, obwohl er normal ist.
+
+Struktur und Lesbarkeit
+
+25. ObjectNode als Universaltyp
+    Entitäten (Einheit, Training, Plan, Tagebucheintrag) sind überall
+    untypisierte JSON-Bäume mit String-Schlüsseln; Tippfehler fallen erst
+    zur Laufzeit auf. Records/DTOs mit Jackson-Serialisierung und Enums für
+    Status/Sportart/Intensität wären sicherer. Der Golden-Master-Test schützt
+    dabei die JSON-Kompatibilität. Größter Umbau in dieser Liste.
+
+26. Validate mit Positions-Parametern
+    Aufrufe wie Validate.isoDate(value, label, false, null, today) gibt es
+    13-mal (geprüft); sprechende Varianten (isoDate(...).max(today)) wären
+    lesbarer.
+
+27. Doppelte Hilfsfunktionen
+    Die JavaScript-Nachbildungen (${x}-Formatierung, Number(x)) stehen in
+    8 Dateien in leicht abweichenden Kopien (geprüft). Sie gehören einmal in
+    die Klasse Js.
+
+28. Toter Code (geprüft)
+    TrainingServlet.days, TrainingGenerator.sessionsOf, PlanRepository.raw,
+    Json.copy, Dates.addMonths/daysInMonth/startOfMonth,
+    NdjsonStream.response werden nirgends benutzt.
+
+29. Statische Singletons
+    Database, Crypto, AppConfig und der SDK-Client sind statisch. Das zwingt
+    die Tests zu einer eigenen JVM pro Testklasse (12 JVM-Starts, ~45 s für
+    mvn package). Instanzen im ServletContext machen Tests schneller und
+    den Code testbarer.
+
+30. Gemeinsame veränderbare Konstanten
+    Constants.TRAINING_GOALS & Co. sind veränderbare ObjectNodes und werden
+    direkt in Antworten gereicht; ein versehentliches put würde alle Nutzer
+    betreffen. Unveränderlich machen oder beim Herausgeben kopieren.
+
+31. Kleinere Punkte
+    UserContext.heightCm hat NaN als Standard (Jackson schreibt daraus
+    "NaN", JavaScript null); Json.obj(Object...) ist untypisiert; in
+    TrainingServlet.createWorkout steckt eine Zuweisung in der
+    Argumentliste.
+
+Sicherheit und Härtung
+
+32. scrypt-Warteschlange ohne Timeout
+    Höchstens zwei Hashes gleichzeitig (je 128 MB) ist richtig, aber bei
+    vielen Logins warten die übrigen unbegrenzt. tryAcquire mit Timeout und
+    Antwort 503 ist robuster.
+
+33. Nicht abgefangene Errors
+    Ein OutOfMemoryError (z. B. durch scrypt) landet nicht im JSON-
+    Fehlerpfad, sondern auf Tomcats HTML-Seite. Eine Standard-Fehlerseite
+    (siehe Punkt 5) fängt das ab.
+
+34. CSRF-Prüfung akzeptiert Anfragen ohne Origin
+    Wie im Original (Cookie ist SameSite=Strict, daher vertretbar);
+    strenger wäre zusätzlich Sec-Fetch-Site. Dazu kleine Dinge:
+    Permissions-Policy-Header, Max-Age am Cookie, Login-Limit zusätzlich
+    pro Konto statt nur pro IP.
+
+Tests und Build
+
+35. Fehlende Tests
+    Abbruch und Heartbeat im NdjsonStream, Ablauf und Aufräumen von
+    Sitzungen, Transaktions-Rollback, LocalOnlyFilter mit fremder IP,
+    parallele Schreibzugriffe (Punkt 18), Vollständigkeit des DSGVO-Exports.
+
+36. Build-Werkzeuge
+    JaCoCo (Testabdeckung), ErrorProne oder SpotBugs, maven-enforcer
+    (JDK ≥ 17), dependency:analyze, reproduzierbarer Build
+    (project.build.outputTimestamp), optionales Profil mit
+    frontend-maven-plugin, das npm run build in den Maven-Build integriert.
+    Surefire mit reuseForks=true halbiert die Laufzeit etwa, braucht aber
+    Punkt 29.
+
+
+EMPFOHLENE REIHENFOLGE
+----------------------
+
+Zuerst die kleinen, sicheren Punkte mit großer Wirkung:
+1, 3, 5, 6, 7, 18, 24, 27, 28, 35 – danach der Browser-Test (2).
+Die großen Umbauten (16, 23, 25, 29) einzeln entscheiden.

@@ -1,0 +1,66 @@
+/**
+ * FitTrack – Einstiegspunkt des Frontends.
+ * Lädt die Sitzung, registriert die Seiten und startet den Router.
+ */
+import { $, html, render } from './lib/dom.js';
+import { get, onUnauthorized } from './lib/api.js';
+import { state, resetState } from './lib/state.js';
+import { navigate, resolve, route, setGuard, startRouter } from './lib/router.js';
+import { initTheme } from './lib/theme.js';
+import { resetShell } from './ui/layout.js';
+import { loginPage, registerPage } from './pages/auth.js';
+import { dashboardPage } from './pages/dashboard.js';
+import { trainingPage, generatorPage, planPage } from './pages/training.js';
+import { bodyPage } from './pages/body.js';
+import { nutritionPage } from './pages/nutrition.js';
+import { profilePage } from './pages/profile.js';
+import { coachPage } from './pages/coach.js';
+import { adminPage } from './pages/admin.js';
+
+route('/login', loginPage, { public: true });
+route('/register', registerPage, { public: true });
+route('/dashboard', dashboardPage);
+route('/training', trainingPage);
+route('/training/new', generatorPage);
+route('/training/plan/:id', planPage);
+route('/body', bodyPage);
+route('/nutrition', nutritionPage);
+route('/profile', profilePage);
+route('/coach', coachPage);
+route('/admin', adminPage);
+
+// Nur angemeldete Nutzer sehen die App; angemeldete Nutzer brauchen keine Login-Seite.
+setGuard((options) => {
+  if (options.public && state.user) {
+    navigate('/dashboard', { replace: true });
+    return false;
+  }
+  if (!options.public && !state.user) {
+    navigate('/login', { replace: true });
+    return false;
+  }
+  return true;
+});
+
+onUnauthorized(() => {
+  resetState();
+  resetShell();
+  navigate('/login');
+});
+
+async function main() {
+  initTheme();
+  window.addEventListener('themechange', () => {
+    if (state.user) resetShell();
+    resolve();
+  });
+  try {
+    state.user = (await get('/auth/me')).user;
+  } catch (err) {
+    render($('#app'), html`<div class="boot"><p><strong>Keine Verbindung zum Server.</strong></p><p class="muted small">${err.message}</p></div>`);
+    return;
+  }
+  startRouter();
+}
+
+main();

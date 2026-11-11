@@ -1,0 +1,263 @@
+package de.fittrack.service;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import de.fittrack.domain.Dates;
+import de.fittrack.lib.HttpError;
+import de.fittrack.lib.Json;
+import de.fittrack.repository.NutritionRepository;
+import de.fittrack.repository.PlanRepository;
+import de.fittrack.repository.User;
+import de.fittrack.repository.UserRepository;
+import de.fittrack.service.ai.AiProviders;
+import de.fittrack.service.ai.ClaudeProvider;
+import de.fittrack.service.ai.MealGenerator;
+import de.fittrack.service.ai.PlanProvider;
+import de.fittrack.service.ai.StreamSignal;
+import de.fittrack.service.ai.TemplateProvider;
+import de.fittrack.service.ai.Validators;
+import de.fittrack.service.food.FoodService;
+import de.fittrack.service.food.LocalFoodProvider;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+import java.util.logging.Logger;
+
+/**
+ * Essenspläne: Ziele berechnen → KI wählt Mahlzeiten → Server rechnet Nährwerte nach → Prüfung → Speichern
+ * (Port von server/services/mealPlans.js).
+ */
+public final class MealPlanService {
+
+    private static final Logger LOG = Logger.getLogger(MealPlanService.class.getName());
+
+    private MealPlanService() {
+    }
+
+    /** Ergänzt jede Zutat um Name und Nährwerte aus der Lebensmitteldatenbank. */
+    static ObjectNode enrich(long userId, JsonNode raw) {
+        Map<String, JsonNode> cache = new HashMap<>();
+        ArrayNode days = Json.arr();
+        for (JsonNode day : Json.arrOrEmpty(raw, "days")) {
+            List<ObjectNode> meals = new ArrayList<>();
+            for (JsonNode meal : Json.arrOrEmpty(day, "meals")) {
+                List<ObjectNode> items = new ArrayList<>();
+                for (JsonNode item : Json.arrOrEmpty(meal, "items")) {
+                    String ref = item.has("foodId") ? item.get("foodId").asText() : "undefined";
+                    JsonNode food = cache.computeIfAbsent(ref, r -> {
+                        JsonNode f = FoodService.getFood(userId, r);
+                        return f == null ? Json.node(null) : f;
+                    });
+                    if (food != null && !food.isNull()) {
+                        ObjectNode it = Json.obj("foodRef", item.get("foodId"), "name", food.get("name"), "grams", item.get("grams"),
+                                "per100", food.get("per100"));
+                        it.setAll(FoodService.nutrientsFor(food, item.get("grams").asDouble()));
+                        it.set("food", food);
+                        items.add(it);
+                    } else {
+                        items.add(Json.obj("foodId", item.get("foodId"), "grams", item.get("grams"), "food", null));
+                    }
+                }
+                meals.add(Json.obj("meal", meal.get("meal"), "title", meal.get("title"), "items", Json.arr(items),
+                        "totals", NutritionService.totalsOf(items)));
+            }
+            List<JsonNode> totals = new ArrayList<>();
+            for (ObjectNode m : meals) totals.add(m.get("totals"));
+            days.add(Json.obj("date", day.get("date"), "meals", Json.arr(meals), "totals", NutritionService.totalsOf(totals)));
+        }
+        return Json.obj("title", raw.get("title"), "notes", raw.get("notes"), "days", days);
+    }
+
+    /** Entfernt Hilfsdaten, die nur für die Prüfung nötig waren. */
+    private static ArrayNode stripForStorage(JsonNode days) {
+        ArrayNode out = days.deepCopy();
+        for (JsonNode d : out) for (JsonNode m : d.get("meals")) for (JsonNode it : m.get("items")) ((ObjectNode) it).remove("food");
+        return out;
+    }
+
+    private static double roundGrams(double g) {
+        return g < 20 ? Math.max(1, Math.round(g)) : Math.max(5, Math.round(g / 5) * 5);
+    }
+
+    /**
+     * Skaliert die Portionen eines Tages leicht (75–130 %) auf das Kalorienziel.
+     * Die KI wählt die Gerichte, die exakte Menge rechnet der Server.
+     */
+    private static void rebalanceToTargets(ObjectNode plan, List<ObjectNode> dayTargets) {
+        ArrayNode days = (ArrayNode) plan.get("days");
+        for (int i = 0; i < days.size(); i++) {
+            ObjectNode day = (ObjectNode) days.get(i);
+            ObjectNode target = i < dayTargets.size() ? dayTargets.get(i) : null;
+            double dayKcal = day.get("totals").get("kcal").asDouble();
+            if (target == null || dayKcal == 0) continue;
+            double factor = Math.min(1.3, Math.max(0.75, target.get("kcal").asDouble() / dayKcal));
+            if (Math.abs(factor - 1) < 0.03) continue;
+            List<JsonNode> mealTotals = new ArrayList<>();
+            for (JsonNode m : day.get("meals")) {
+                ObjectNode meal = (ObjectNode) m;
+                ArrayNode items = Json.arr();
+                for (JsonNode it : meal.get("items")) {
+                    JsonNode food = it.get("food");
+                    if (food != null && !food.isNull()) {
+                        ObjectNode scaled = ((ObjectNode) it).deepCopy();
+                        double grams = roundGrams(it.get("grams").asDouble() * factor);
+                        scaled.set("grams", Json.num(grams));
+                        scaled.setAll(FoodService.nutrientsFor(food, grams));
+                        items.add(scaled);
+                    } else {
+                        items.add(it);
+                    }
+                }
+                meal.set("items", items);
+                List<JsonNode> list = new ArrayList<>();
+                items.forEach(list::add);
+                meal.set("totals", NutritionService.totalsOf(list));
+                mealTotals.add(meal.get("totals"));
+            }
+            day.set("totals", NutritionService.totalsOf(mealTotals));
+        }
+    }
+
+    private static ObjectNode progress(String message, double progress) {
+        return Json.obj("message", message, "progress", progress);
+    }
+
+    /**
+     * Essensplan: Ziele berechnen → Claude (oder Vorlagen) wählt Mahlzeiten → Server rechnet
+     * Nährwerte nach und skaliert Portionen → Prüfung → Speichern.
+     */
+    public static ObjectNode generateMealPlanForUser(long userId, String startDate, String diet, int mealsPerDay, List<String> exclude,
+                                                     Consumer<ObjectNode> onProgress, StreamSignal signal) throws Exception {
+        User user = UserRepository.findById(userId);
+        AiAccess.checkDailyLimit(userId);
+        UserContext ctx = UserContext.of(userId, startDate);
+        List<String> dates = Dates.dateRange(startDate, Dates.addDays(startDate, 6));
+
+        // An Tagen mit geplantem Training ist das Kalorienziel höher
+        List<ObjectNode> planned = new ArrayList<>();
+        for (ObjectNode s : PlanRepository.sessionsInRange(userId, dates.get(0), dates.get(dates.size() - 1))) {
+            if (!"skipped".equals(Json.str(s, "status"))) planned.add(s);
+        }
+        List<ObjectNode> dayTargets = new ArrayList<>();
+        for (String date : dates) {
+            double trainingKcal = 0;
+            for (ObjectNode s : planned) {
+                if (!date.equals(Json.str(s, "date"))) continue;
+                JsonNode estimate = s.get("kcalEstimate");
+                trainingKcal = trainingKcal + (estimate != null && !estimate.isNull() ? estimate.asDouble()
+                        : Calculations.estimateWorkoutKcal(s, ctx.weightKg()));
+            }
+            ObjectNode t = NutritionService.targetsFor(userId, date, ctx, trainingKcal);
+            dayTargets.add(Json.obj("date", date, "kcal", t.get("kcal"), "protein", t.get("protein"), "carbs", t.get("carbs"),
+                    "fat", t.get("fat"), "trainingKcal", trainingKcal));
+        }
+
+        List<ObjectNode> inputDays = new ArrayList<>();
+        for (ObjectNode d : dayTargets) inputDays.add(Analytics.pick(d, "date", "kcal", "protein"));
+        PlanProvider.MealInput input = new PlanProvider.MealInput(inputDays, diet, mealsPerDay, exclude);
+        PlanProvider provider = AiProviders.providerFor(user);
+        ObjectNode plan = null;
+        ObjectNode validation = null;
+        String fallbackReason = null;
+
+        PlanProvider.Options options = new PlanProvider.Options();
+        options.onProgress = onProgress;
+        options.signal = signal;
+
+        if (provider.id().equals("claude")) {
+            List<ObjectNode> foods = new ArrayList<>();
+            for (JsonNode f : LocalFoodProvider.catalog().get("foods")) if (MealGenerator.foodAllowed(f, diet, exclude)) foods.add((ObjectNode) f);
+            options.foods = foods;
+            options.split = MealGenerator.splitFor(mealsPerDay);
+            options.onUsage = (usage, model) -> AiAccess.recordUsage(userId, "meal_plan", usage, model);
+            try {
+                if (AiAccess.remainingTokens(user) < 8000) {
+                    fallbackReason = "Dein KI-Tokenlimit für diesen Monat reicht nicht für einen weiteren Essensplan.";
+                } else {
+                    onProgress.accept(progress(provider.label() + " stellt deine Mahlzeiten zusammen …", 0.02));
+                    options.maxTokens = Math.min(16000, AiAccess.remainingTokens(user));
+                    ObjectNode raw = provider.generateMealPlan(input, options);
+                    // Angefragte Daten übernehmen, falls die KI ein Datum anders schreibt
+                    JsonNode rawDays = raw.get("days");
+                    if (rawDays != null && rawDays.isArray()) {
+                        for (int i = 0; i < rawDays.size() && i < dates.size(); i++) ((ObjectNode) rawDays.get(i)).put("date", dates.get(i));
+                    }
+                    plan = enrich(userId, raw);
+                    if (plan.get("days").size() == dates.size()) rebalanceToTargets(plan, dayTargets);
+                    validation = Validators.validateMealPlan(plan, dayTargets, diet, exclude);
+                    if (!validation.get("valid").asBoolean()) {
+                        List<String> problems = TrainingService.failedProblems(validation);
+                        fallbackReason = "Der KI-Plan hat die Prüfung nicht bestanden (" + (problems.isEmpty() ? "undefined" : problems.get(0)) + ").";
+                    }
+                }
+            } catch (Exception err) {
+                if (signal.aborted()) throw err;
+                LOG.warning("[KI] Essensplan fehlgeschlagen: " + err.getMessage());
+                fallbackReason = ClaudeProvider.describeAiError(err);
+            }
+            if (fallbackReason != null) {
+                onProgress.accept(progress(fallbackReason + " Der Vorlagen-Generator springt ein …", 0.6));
+                provider = TemplateProvider.INSTANCE;
+                plan = null;
+            }
+        }
+
+        if (plan == null) {
+            ObjectNode raw;
+            try {
+                raw = TemplateProvider.INSTANCE.generateMealPlan(input, options);
+            } catch (MealGenerator.NoRecipesException e) {
+                throw HttpError.badRequest(e.getMessage());
+            }
+            plan = enrich(userId, raw);
+            validation = Validators.validateMealPlan(plan, dayTargets, diet, exclude);
+            AiAccess.recordUsage(userId, "meal_plan", null, null);
+        }
+        if (!validation.get("valid").asBoolean()) {
+            throw new HttpError(422, "Der generierte Essensplan hat die Prüfung nicht bestanden.", validation.get("checks"));
+        }
+
+        ObjectNode data = Json.obj(
+                "title", plan.get("title"),
+                "notes", plan.get("notes"),
+                "params", Json.obj("diet", diet, "mealsPerDay", mealsPerDay, "exclude", Json.arr(exclude)),
+                "targets", Json.arr(dayTargets),
+                "days", stripForStorage(plan.get("days")),
+                "validation", validation.get("checks"),
+                "provider", provider.id(),
+                "providerLabel", provider.label(),
+                "fallbackReason", fallbackReason);
+        long id = NutritionRepository.createMealPlan(userId, dates.get(0), dates.get(dates.size() - 1), "ai", data);
+        return NutritionRepository.getMealPlan(userId, id);
+    }
+
+    /** Übernimmt eine Mahlzeit aus dem Essensplan ins Ernährungstagebuch. */
+    public static ObjectNode applyMealToLog(long userId, long planId, String date, int mealIndex, String targetDate) {
+        ObjectNode plan = NutritionRepository.getMealPlan(userId, planId);
+        if (plan == null) throw HttpError.notFound("Essensplan nicht gefunden.");
+        JsonNode day = null;
+        for (JsonNode d : Json.arrOrEmpty(plan, "days")) {
+            if (date.equals(Json.str(d, "date"))) {
+                day = d;
+                break;
+            }
+        }
+        JsonNode meal = day == null ? null : day.get("meals").get(mealIndex);
+        if (meal == null) throw HttpError.notFound("Mahlzeit nicht gefunden.");
+        String entryDate = targetDate != null ? targetDate : date;
+        List<ObjectNode> entries = new ArrayList<>();
+        for (JsonNode it : meal.get("items")) {
+            ObjectNode e = Json.obj("date", entryDate, "meal", meal.get("meal"), "source", "meal_plan");
+            for (String key : List.of("name", "foodRef", "grams", "per100", "kcal", "protein", "carbs", "fat")) {
+                if (it.has(key)) e.set(key, it.get(key));
+            }
+            entries.add(e);
+        }
+        List<Long> ids = NutritionRepository.addLogEntries(userId, entries);
+        return Json.obj("added", ids.size(), "date", entryDate);
+    }
+}

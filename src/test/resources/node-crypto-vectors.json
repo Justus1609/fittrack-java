@@ -1,0 +1,19 @@
+{
+  "masterKey": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+  "context": "body_metrics:1",
+  "value": {
+    "weight": 78.4,
+    "note": "Ümläute & Sonderzeichen ✓",
+    "n": 5,
+    "list": [
+      1,
+      2.5,
+      null
+    ]
+  },
+  "encrypted": "v1.TGBNw-KBKt_dmyUv.pqG4QVx2ob-MxipulMdN7w.29STfMSMtI-HTgn97o19PBKNMHIobdm6Ho09qgc5fHRzXuBxuwA5VMuSX0L1gpVw5bGK-a_DB3oKxLWqcJvndVqtdzldhcmIgGIcNQjRfJg",
+  "emailIndex": "10467eb168f61bcfc5b45e15b31c2c8becdb9280a0b3ed350ea3db10efbe2834",
+  "password": "sicheresPasswort1",
+  "passwordHash": "scrypt$131072$8$1$zQKjnuzd9TbhCpuaBdgIqA==$ccWVorcH/OinJ35r7MNAPE7q0IgoV3lg8q05so9jHyV9G8b0rpPvslb1cj6fXgQNwcaK2hopRJ91wFtkqqKFqg==",
+  "sha256": "034192845dc489deca291f9f5ae0bb8e5472c991020bf64b3ebc6dec5a1d7e47"
+}

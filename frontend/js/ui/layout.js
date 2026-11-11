@@ -1,0 +1,107 @@
+/** App-Rahmen: Seitenleiste (auf dem Handy: Navigation unten) und Hauptbereich. */
+import { $, html, render } from '../lib/dom.js';
+import { initials } from '../lib/format.js';
+import { state, resetState } from '../lib/state.js';
+import { post } from '../lib/api.js';
+import { navigate } from '../lib/router.js';
+import { currentTheme, toggleTheme } from '../lib/theme.js';
+import { destroyCharts } from './charts.js';
+import { icon } from './icons.js';
+import { toastError } from './feedback.js';
+
+const NAV = [
+  { key: 'dashboard', href: '#/dashboard', label: 'Dashboard', icon: 'dashboard' },
+  { key: 'training', href: '#/training', label: 'Training', icon: 'dumbbell' },
+  { key: 'body', href: '#/body', label: 'Körperdaten', icon: 'heart' },
+  { key: 'nutrition', href: '#/nutrition', label: 'Ernährung', icon: 'utensils' },
+  { key: 'coach', href: '#/coach', label: 'KI-Coach', icon: 'sparkles' },
+];
+
+export async function logout() {
+  try {
+    await post('/auth/logout');
+  } catch (err) {
+    toastError(err);
+  }
+  resetState();
+  navigate('/login');
+}
+
+function shell() {
+  const name = state.user?.profile?.name ?? '';
+  return html`
+    <div class="app">
+      <aside class="sidebar">
+        <a class="brand" href="#/dashboard"><span class="brand-mark">${icon('pulse')}</span>FitTrack</a>
+        <nav class="nav" aria-label="Hauptnavigation">
+          ${NAV.map((n) => html`<a href="${n.href}" data-nav="${n.key}">${icon(n.icon)}<span>${n.label}</span></a>`)}
+        </nav>
+        <div class="sidebar-footer">
+          <div class="sidebar-user"><span class="avatar" aria-hidden="true">${initials(name)}</span><span>${name}</span></div>
+          <nav class="nav" aria-label="Konto">
+            ${state.user?.role === 'admin' ? html`<a href="#/admin" class="nav-extra" data-nav="admin">${icon('shield')}<span>Admin</span></a>` : ''}
+            <a href="#/profile" data-nav="profile">${icon('user')}<span>Profil</span></a>
+            <a href="#" class="nav-extra" data-action="theme">${icon(currentTheme() === 'dark' ? 'sun' : 'moon')}<span>${currentTheme() === 'dark' ? 'Hell' : 'Dunkel'}</span></a>
+            <a href="#" class="nav-extra" data-action="logout">${icon('logout')}<span>Abmelden</span></a>
+          </nav>
+        </div>
+      </aside>
+      <main id="main" class="main" tabindex="-1"></main>
+    </div>`;
+}
+
+function bindShell(root) {
+  root.querySelector('.sidebar').addEventListener('click', (e) => {
+    const action = e.target.closest('[data-action]')?.dataset.action;
+    if (!action) return;
+    e.preventDefault();
+    if (action === 'theme') toggleTheme();
+    if (action === 'logout') logout();
+  });
+}
+
+/** Rendert die Seite in den Hauptbereich und markiert den aktiven Menüpunkt. */
+export function mountPage(navKey, content) {
+  let main = $('#main');
+  destroyCharts();
+  if (!main) {
+    render($('#app'), shell());
+    bindShell($('#app'));
+    main = $('#main');
+  }
+  document.querySelectorAll('[data-nav]').forEach((a) => {
+    if (a.dataset.nav === navKey) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  });
+  // Jede Seite bekommt einen frischen Container: Event-Listener der vorherigen Seite
+  // verschwinden mit ihm und sammeln sich nicht am dauerhaften <main> an.
+  render(main, html`<div class="page" data-page="${navKey}">${content}</div>`);
+  window.scrollTo(0, 0);
+  return main.firstElementChild;
+}
+
+/** Nach Theme-Wechsel oder Profiländerung den Rahmen neu aufbauen. */
+export function resetShell() {
+  destroyCharts();
+  render($('#app'), '');
+}
+
+/** Ganzseitige Ansicht ohne Navigation (Anmeldung). */
+export function mountFullPage(content) {
+  destroyCharts();
+  render($('#app'), content);
+  window.scrollTo(0, 0);
+  return $('#app');
+}
+
+export function pageHeader({ eyebrow, title, lead, actions }) {
+  return html`
+    <header class="page-header">
+      <div>
+        ${eyebrow ? html`<div class="eyebrow">${eyebrow}</div>` : ''}
+        <h1>${title}</h1>
+        ${lead ? html`<p class="lead">${lead}</p>` : ''}
+      </div>
+      ${actions ? html`<div class="page-actions">${actions}</div>` : ''}
+    </header>`;
+}
