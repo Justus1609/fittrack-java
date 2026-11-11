@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import de.fittrack.domain.Dates;
 import de.fittrack.lib.HttpError;
 import de.fittrack.lib.Json;
+import de.fittrack.lib.RequestCache;
 import de.fittrack.repository.MetricRepository;
 import de.fittrack.repository.User;
 import de.fittrack.repository.UserRepository;
@@ -23,7 +24,12 @@ public record UserContext(
         String activityLevel,
         String nutritionGoal) {
 
+    /** Kontext an einem Stichtag; innerhalb einer lesenden Anfrage nur einmal geladen (siehe RequestCache). */
     public static UserContext of(long userId, String date) {
+        return RequestCache.get("userContext:" + userId + ":" + date, () -> load(userId, date));
+    }
+
+    private static UserContext load(long userId, String date) {
         User user = UserRepository.findById(userId);
         if (user == null) throw HttpError.notFound("Nutzer nicht gefunden.");
         ObjectNode profile = user.profile();

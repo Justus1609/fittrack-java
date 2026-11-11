@@ -34,8 +34,8 @@ public class TrainingServlet extends ApiServlet {
     @Override
     protected void routes() {
         get("/training/meta", r -> Json.obj(
-                "goals", Constants.TRAINING_GOALS,
-                "levels", Constants.LEVELS,
+                "goals", Constants.copyOf(Constants.TRAINING_GOALS),
+                "levels", Constants.copyOf(Constants.LEVELS),
                 "defaultDays", TrainingGenerator.defaultDaysJson(),
                 "nextMonday", TrainingGenerator.planStartMonday(Dates.todayIso()),
                 "ai", AiProviders.aiInfo(UserRepository.findById(r.userId()))));
@@ -225,10 +225,11 @@ public class TrainingServlet extends ApiServlet {
         ObjectNode body = r.bodyObject();
         JsonNode intensityValue = body.get("intensity");
         if (intensityValue == null || intensityValue.isNull()) intensityValue = TextNode.valueOf("mittel");
-        String sport;
+        String date = Validate.date(body.get("date"), "Datum").notAfter(Dates.todayIso()).get();
+        String sport = Validate.oneOf(body.get("sport"), "Sportart", Constants.SPORTS);
         ObjectNode workout = Json.obj(
-                "date", Validate.date(body.get("date"), "Datum").notAfter(Dates.todayIso()).get(),
-                "sport", sport = Validate.oneOf(body.get("sport"), "Sportart", Constants.SPORTS),
+                "date", date,
+                "sport", sport,
                 "source", "manual",
                 "title", Validate.textOpt(body.get("title"), "Titel", 100),
                 "durationMin", Validate.integer(body.get("durationMin"), "Dauer", 1, 1440),

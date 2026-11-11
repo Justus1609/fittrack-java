@@ -47,6 +47,8 @@ public final class Crypto {
     private static final int SCRYPT_KEY_LENGTH = 64;
     /** Höchstens zwei Hash-Berechnungen gleichzeitig, damit viele Logins den Speicher nicht sprengen. */
     private static final Semaphore SCRYPT_SLOTS = new Semaphore(2, true);
+    /** So lange wartet eine Anfrage höchstens auf einen freien Platz, danach 503 statt unbegrenzt zu warten. */
+    static final long SCRYPT_WAIT_SECONDS = 20;
 
     private static volatile SecretKeySpec encryptionKey;
     private static volatile SecretKeySpec indexKey;
@@ -162,7 +164,17 @@ public final class Crypto {
 
     private static byte[] scrypt(String password, byte[] salt, int n, int r, int p, int length) {
         byte[] pw = Normalizer.normalize(password, Normalizer.Form.NFKC).getBytes(StandardCharsets.UTF_8);
-        SCRYPT_SLOTS.acquireUninterruptibly();
+        boolean acquired;
+        try {
+            acquired = SCRYPT_SLOTS.tryAcquire(SCRYPT_WAIT_SECONDS, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            acquired = false;
+        }
+        if (!acquired) {
+            Arrays.fill(pw, (byte) 0);
+            throw new HttpError(503, "Der Server ist gerade ausgelastet. Bitte versuche es in ein paar Sekunden noch einmal.", null, 5L);
+        }
         try {
             return SCrypt.generate(pw, salt, n, r, p, length);
         } finally {

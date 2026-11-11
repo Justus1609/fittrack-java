@@ -66,7 +66,7 @@ public final class WorkoutRepository {
     }
 
     public static ObjectNode getWorkoutBySession(long userId, long sessionId) {
-        return Database.queryOne("SELECT * FROM workouts WHERE user_id = ? AND session_id = ?", WorkoutRepository::map, userId, sessionId);
+        return Database.queryOne("SELECT * FROM workouts WHERE user_id = ? AND session_id = ? ORDER BY id LIMIT 1", WorkoutRepository::map, userId, sessionId);
     }
 
     public static void linkWorkoutToSession(long userId, long workoutId, long sessionId) {

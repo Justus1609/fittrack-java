@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Tomcat-Einstellungen nur für FitTrack (Verbesserung 5).
+
+  ErrorReportValve: Falls doch einmal Tomcats eigene Fehlerseite greift (z. B. bevor web.xml geladen ist),
+  zeigt sie weder Stacktrace noch Server-Version. Im Normalfall liefern 404.html und das ErrorServlet die Seiten.
+-->
+<Context>
+  <Valve className="org.apache.catalina.valves.ErrorReportValve" showReport="false" showServerInfo="false"/>
+</Context>

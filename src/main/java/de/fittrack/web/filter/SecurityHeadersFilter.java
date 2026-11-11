@@ -32,6 +32,14 @@ public class SecurityHeadersFilter extends HttpFilter {
             "style-src 'self' https: 'unsafe-inline'",
             "worker-src 'self'");
 
+    /**
+     * Welche Geräte-Funktionen die Seite nutzen darf (Verbesserung 34): Kamera für den Barcode-Scanner (F1),
+     * Mikrofon für die Spracheingabe im Tagebuch (F2), alles andere ist aus.
+     */
+    static final String PERMISSIONS = String.join(", ",
+            "camera=(self)", "microphone=(self)", "geolocation=()", "payment=()", "usb=()", "serial=()", "bluetooth=()",
+            "magnetometer=()", "gyroscope=()", "accelerometer=()", "browsing-topics=()");
+
     @Override
     protected void doFilter(HttpServletRequest req, HttpServletResponse res, FilterChain chain) throws IOException, ServletException {
         res.setHeader("Content-Security-Policy", CSP);
@@ -41,6 +49,7 @@ public class SecurityHeadersFilter extends HttpFilter {
         res.setHeader("Referrer-Policy", "no-referrer");
         res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
         res.setHeader("X-Content-Type-Options", "nosniff");
+        res.setHeader("Permissions-Policy", PERMISSIONS);
         res.setHeader("X-DNS-Prefetch-Control", "off");
         res.setHeader("X-Download-Options", "noopen");
         res.setHeader("X-Frame-Options", "SAMEORIGIN");

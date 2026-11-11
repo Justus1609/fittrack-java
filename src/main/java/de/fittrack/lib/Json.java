@@ -58,9 +58,15 @@ public final class Json {
 
     /** Objekt aus Schlüssel-Wert-Paaren: obj("a", 1, "b", "x"). Werte werden mit {@link #node(Object)} umgewandelt. */
     public static ObjectNode obj(Object... keyValues) {
-        if (keyValues.length % 2 != 0) throw new IllegalArgumentException("Ungerade Anzahl an Argumenten");
+        if (keyValues.length % 2 != 0) throw new IllegalArgumentException("Json.obj: ungerade Anzahl an Argumenten (Schlüssel ohne Wert?)");
         ObjectNode o = obj();
-        for (int i = 0; i < keyValues.length; i += 2) o.set((String) keyValues[i], node(keyValues[i + 1]));
+        for (int i = 0; i < keyValues.length; i += 2) {
+            // Die Liste ist bewusst untypisiert (kurz wie ein JS-Objektliteral); vertauschte Argumente fallen hier sofort auf
+            if (!(keyValues[i] instanceof String key)) {
+                throw new IllegalArgumentException("Json.obj: Argument " + i + " muss ein Schlüssel (Text) sein, ist aber " + keyValues[i]);
+            }
+            o.set(key, node(keyValues[i + 1]));
+        }
         return o;
     }
 
@@ -80,7 +86,10 @@ public final class Json {
         return a;
     }
 
-    /** Wandelt einen Java-Wert in einen JSON-Knoten um (null → null, Zahl, Text, Liste, Map, Knoten). */
+    /**
+     * Wandelt einen Java-Wert in einen JSON-Knoten um (null → null, Zahl, Text, Liste, Map, Knoten).
+     * NaN und ±Infinity werden wie bei JSON.stringify zu null (Jackson schriebe sonst den Text "NaN").
+     */
     public static JsonNode node(Object value) {
         JsonNodeFactory f = MAPPER.getNodeFactory();
         if (value == null) return NullNode.getInstance();
@@ -89,8 +98,8 @@ public final class Json {
         if (value instanceof Boolean b) return f.booleanNode(b);
         if (value instanceof Integer i) return f.numberNode(i);
         if (value instanceof Long l) return f.numberNode(l);
-        if (value instanceof Double d) return f.numberNode(d);
-        if (value instanceof Float fl) return f.numberNode(fl.doubleValue());
+        if (value instanceof Double d) return Double.isFinite(d) ? f.numberNode(d) : NullNode.getInstance();
+        if (value instanceof Float fl) return Float.isFinite(fl) ? f.numberNode(fl.doubleValue()) : NullNode.getInstance();
         if (value instanceof Number n) return f.numberNode(n.doubleValue());
         if (value instanceof Collection<?> c) return arr(c);
         if (value instanceof Map<?, ?> m) {
@@ -182,6 +191,104 @@ public final class Json {
 
     // ------------------------------------------------------------------ Zahlenformat wie JavaScript
 
+    /**
+     * NaN oder ±Infinity: rechnet wie eine Zahl (z. B. fehlende Körpergröße im BMI), wird aber wie bei
+     * JSON.stringify als null geschrieben. Ohne diese Klasse schriebe Jackson den Text "NaN" (Verbesserung 31).
+     */
+    static final class NonFiniteNode extends NumericNode {
+        private static final long serialVersionUID = 1L;
+        private final double value;
+
+        NonFiniteNode(double value) {
+            this.value = value;
+        }
+
+        @Override
+        public void serialize(JsonGenerator g, SerializerProvider provider) throws IOException {
+            g.writeNull();
+        }
+
+        @Override
+        public com.fasterxml.jackson.core.JsonToken asToken() {
+            return com.fasterxml.jackson.core.JsonToken.VALUE_NUMBER_FLOAT;
+        }
+
+        @Override
+        public com.fasterxml.jackson.core.JsonParser.NumberType numberType() {
+            return com.fasterxml.jackson.core.JsonParser.NumberType.DOUBLE;
+        }
+
+        @Override
+        public boolean isFloatingPointNumber() {
+            return true;
+        }
+
+        @Override
+        public boolean isDouble() {
+            return true;
+        }
+
+        @Override
+        public Number numberValue() {
+            return value;
+        }
+
+        @Override
+        public int intValue() {
+            return (int) value;
+        }
+
+        @Override
+        public long longValue() {
+            return (long) value;
+        }
+
+        @Override
+        public double doubleValue() {
+            return value;
+        }
+
+        @Override
+        public java.math.BigDecimal decimalValue() {
+            return java.math.BigDecimal.ZERO;
+        }
+
+        @Override
+        public java.math.BigInteger bigIntegerValue() {
+            return java.math.BigInteger.ZERO;
+        }
+
+        @Override
+        public boolean canConvertToInt() {
+            return false;
+        }
+
+        @Override
+        public boolean canConvertToLong() {
+            return false;
+        }
+
+        @Override
+        public boolean isNaN() {
+            return true;
+        }
+
+        @Override
+        public String asText() {
+            return "null";
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof NonFiniteNode n && Double.compare(n.value, value) == 0;
+        }
+
+        @Override
+        public int hashCode() {
+            return Double.hashCode(value);
+        }
+    }
+
     /** Legt ganzzahlige Kommazahlen als Ganzzahl ab: 5.0 → 5, −0.0 → 0. */
     static final class JsNodeFactory extends JsonNodeFactory {
         private static final long serialVersionUID = 1L;
@@ -191,7 +298,8 @@ public final class Json {
         }
 
         static NumericNode jsNumber(double v) {
-            if (Double.isFinite(v) && v == Math.rint(v) && Math.abs(v) < 9.007199254740992E15) {
+            if (!Double.isFinite(v)) return new NonFiniteNode(v);
+            if (v == Math.rint(v) && Math.abs(v) < 9.007199254740992E15) {
                 long l = (long) v;
                 if (l >= Integer.MIN_VALUE && l <= Integer.MAX_VALUE) return IntNode.valueOf((int) l);
                 return LongNode.valueOf(l);

@@ -111,6 +111,11 @@ public final class PlanRepository {
 
     /** Status und Inhalte ändern (dataPatch wird mit den gespeicherten Daten zusammengeführt). */
     public static boolean updatePlan(long userId, long planId, String status, ObjectNode dataPatch) {
+        // Lesen → zusammenführen → schreiben in einer Transaktion (sonst überschreiben sich parallele Änderungen)
+        return Database.transaction(() -> updatePlanInTransaction(userId, planId, status, dataPatch));
+    }
+
+    private static boolean updatePlanInTransaction(long userId, long planId, String status, ObjectNode dataPatch) {
         PlanRow row = getPlanRow(userId, planId);
         if (row == null) return false;
         ObjectNode current = (ObjectNode) Crypto.unseal(PLAN_CTX, userId, row.dataEnc());
@@ -139,9 +144,11 @@ public final class PlanRepository {
     }
 
     public static long addSession(long userId, long planId, ObjectNode session) {
-        long id = insertSession(planId, userId, session);
-        syncPlanRange(userId, planId);
-        return id;
+        return Database.transaction(() -> {
+            long id = insertSession(planId, userId, session);
+            syncPlanRange(userId, planId);
+            return id;
+        });
     }
 
     /** Mehrere Einheiten auf einmal anlegen (z. B. beim Neuplanen), in einer Transaktion. */
@@ -171,6 +178,10 @@ public final class PlanRepository {
      * alle übrigen Felder des Patches werden mit den verschlüsselten Daten zusammengeführt.
      */
     public static ObjectNode updateSession(long userId, long sessionId, ObjectNode patch) {
+        return Database.transaction(() -> updateSessionInTransaction(userId, sessionId, patch));
+    }
+
+    private static ObjectNode updateSessionInTransaction(long userId, long sessionId, ObjectNode patch) {
         SessionRow row = Database.queryOne("SELECT * FROM plan_sessions WHERE id = ? AND user_id = ?",
                 rs -> new SessionRow(rs.getLong("plan_id"), rs.getString("date"), rs.getString("sport"), rs.getString("status"),
                         rs.getString("data_enc")), sessionId, userId);

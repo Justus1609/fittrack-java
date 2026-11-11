@@ -32,10 +32,16 @@ public final class MetricRepository {
     /**
      * Speichert einen Messwert pro Typ und Tag (vorhandene Werte werden ersetzt).
      * Beim Import überschreiben importierte Werte keine manuellen Einträge.
+     * Lesen und Schreiben laufen in einer Transaktion: Zwei gleichzeitige Anfragen können sonst beide
+     * „nicht vorhanden“ sehen, und die zweite scheitert an der UNIQUE-Bedingung.
      *
      * @return "inserted", "updated" oder "skipped"
      */
     public static String upsertMetric(long userId, String date, String type, JsonNode value, String source, boolean keepManual) {
+        return Database.transaction(() -> upsertInTransaction(userId, date, type, value, source, keepManual));
+    }
+
+    private static String upsertInTransaction(long userId, String date, String type, JsonNode value, String source, boolean keepManual) {
         String[] existing = Database.queryOne("SELECT id, source FROM body_metrics WHERE user_id = ? AND type = ? AND date = ?",
                 rs -> new String[] {rs.getString("id"), rs.getString("source")}, userId, type, date);
         String valueEnc = Crypto.seal(CTX, userId, value);

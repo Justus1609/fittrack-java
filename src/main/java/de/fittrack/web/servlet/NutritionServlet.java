@@ -39,7 +39,8 @@ public class NutritionServlet extends ApiServlet {
     @Override
     protected void routes() {
         get("/nutrition/meta", r -> Json.obj(
-                "meals", Constants.MEALS, "diets", Constants.DIETS, "allergens", Constants.ALLERGENS,
+                "meals", Constants.copyOf(Constants.MEALS), "diets", Constants.copyOf(Constants.DIETS),
+                "allergens", Constants.copyOf(Constants.ALLERGENS),
                 "foodSources", FoodService.foodSources(),
                 "ai", AiProviders.aiInfo(UserRepository.findById(r.userId()))));
 

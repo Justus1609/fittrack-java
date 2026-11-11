@@ -119,8 +119,12 @@ public abstract class ApiServlet extends HttpServlet {
             } catch (HttpError e) {
                 if (!res.isCommitted()) ApiResponses.error(res, e);
             } catch (Exception e) {
-                LOG.log(Level.SEVERE, "[Fehler] " + method + " " + req.getRequestURI(), e);
-                if (!res.isCommitted()) ApiResponses.serverError(res);
+                if (ClientAbort.is(e)) {
+                    LOG.fine("[Abbruch] " + method + " " + req.getRequestURI() + ": Client hat die Verbindung geschlossen");
+                } else {
+                    LOG.log(Level.SEVERE, "[Fehler] " + method + " " + req.getRequestURI(), e);
+                    if (!res.isCommitted()) ApiResponses.serverError(res);
+                }
             }
             return;
         }

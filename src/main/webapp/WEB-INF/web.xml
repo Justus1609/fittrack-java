@@ -27,7 +27,8 @@
   <!--
     Reihenfolge der Filter (entspricht der Middleware-Kette in server/app.js):
       1. LocalOnlyFilter        nur Anfragen von diesem Rechner (Original lauscht nur auf 127.0.0.1)
-      2. SecurityHeadersFilter  Sicherheits-Header inkl. Content-Security-Policy (helmet)
+      2. SecurityHeadersFilter  Sicherheits-Header inkl. Content-Security-Policy und Permissions-Policy (helmet)
+         StaticCacheFilter      Cache-Control für statische Dateien (Hash im Namen → ein Jahr)
       3. ApiBaseFilter          Cache-Control: no-store, JSON-Body lesen (max. 2 MB), Fehler als JSON
       4. SessionFilter          Sitzungs-Cookie → angemeldeter Nutzer (loadSession)
       5. CsrfFilter             Origin-Prüfung und JSON-Pflicht für ändernde Anfragen (requireSameOrigin)
@@ -41,6 +42,10 @@
   </filter-mapping>
   <filter-mapping>
     <filter-name>SecurityHeadersFilter</filter-name>
+    <url-pattern>/*</url-pattern>
+  </filter-mapping>
+  <filter-mapping>
+    <filter-name>StaticCacheFilter</filter-name>
     <url-pattern>/*</url-pattern>
   </filter-mapping>
   <filter-mapping>
@@ -68,19 +73,55 @@
     <url-pattern>/api/admin/*</url-pattern>
   </filter-mapping>
 
+  <!--
+    Statische Dateien: Tomcats DefaultServlet mit eigenen Einstellungen (ersetzt das aus conf/web.xml).
+      precompressed   liefert app.js.br bzw. app.js.gz aus, wenn der Browser Brotli bzw. gzip versteht
+                      (Webpack erzeugt sie beim Bauen; spart rund 70 % Übertragung, ohne CPU-Last pro Anfrage)
+      listings=false  keine Verzeichnisübersichten; showServerInfo=false: keine Tomcat-Version in Ausgaben
+  -->
+  <servlet>
+    <servlet-name>default</servlet-name>
+    <servlet-class>org.apache.catalina.servlets.DefaultServlet</servlet-class>
+    <init-param>
+      <param-name>precompressed</param-name>
+      <param-value>br=.br,gzip=.gz</param-value>
+    </init-param>
+    <init-param>
+      <param-name>listings</param-name>
+      <param-value>false</param-value>
+    </init-param>
+    <init-param>
+      <param-name>showServerInfo</param-name>
+      <param-value>false</param-value>
+    </init-param>
+    <load-on-startup>1</load-on-startup>
+  </servlet>
+  <servlet-mapping>
+    <servlet-name>default</servlet-name>
+    <url-pattern>/</url-pattern>
+  </servlet-mapping>
+
   <welcome-file-list>
     <welcome-file>index.html</welcome-file>
   </welcome-file-list>
 
-  <!-- Unbekannte Seiten: eigene Fehlerseite statt der Tomcat-Seite (die verrät die Server-Version).
-       API-Fehler (/api/...) antworten immer mit JSON und sind davon nicht betroffen. -->
+  <!-- Fehlerseiten statt der Tomcat-Seite (die verrät die Server-Version, Verbesserungen 5 und 33):
+       unbekannte Seiten → 404.html, alle anderen Fehler (auch Exceptions und Errors wie OutOfMemoryError)
+       → ErrorServlet, das für /api/... JSON und sonst eine schlichte HTML-Seite liefert. -->
   <error-page>
     <error-code>404</error-code>
     <location>/404.html</location>
+  </error-page>
+  <error-page>
+    <location>/error</location>
   </error-page>
 
   <mime-mapping>
     <extension>webmanifest</extension>
     <mime-type>application/manifest+json</mime-type>
+  </mime-mapping>
+  <mime-mapping>
+    <extension>ics</extension>
+    <mime-type>text/calendar</mime-type>
   </mime-mapping>
 </web-app>

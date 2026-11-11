@@ -36,6 +36,14 @@ import java.util.logging.Logger;
  *  - die Verbindung einer laufenden Transaktion hängt am Thread. Repositories, die innerhalb von
  *    {@link #transaction} aufgerufen werden, laufen automatisch in derselben Transaktion
  *    (wie db.transaction() in better-sqlite3).
+ *
+ * Globale Schreibsperre (Verbesserung 21): {@link #WRITE_LOCK} lässt in der ganzen JVM immer nur eine
+ * Transaktion gleichzeitig laufen. SQLite erlaubt ohnehin nur einen Schreiber; ohne die Sperre würden
+ * parallele Transaktionen bis zu BUSY_TIMEOUT_MS in SQLite warten und bei langen Transaktionen mit
+ * SQLITE_BUSY scheitern. Mit der fairen Sperre warten sie geordnet in Java. Für eine lokale Anwendung mit
+ * wenigen Nutzern ist das richtig. Bei vielen gleichzeitigen Schreibern würde man die Sperre entfernen und
+ * sich allein auf BEGIN IMMEDIATE + busy_timeout verlassen (oder auf eine Server-Datenbank wechseln).
+ * Lesen ist davon nicht betroffen (WAL-Modus, eigene Verbindungen aus dem Pool).
  */
 public final class Database {
 
@@ -300,11 +308,17 @@ public final class Database {
         });
     }
 
-    /** Erste Zeile oder null. */
+    /**
+     * Genau eine Zeile oder null. Liefert die Abfrage mehr als eine Zeile, ist das ein Fehler im Code
+     * (fehlende WHERE-Bedingung oder fehlendes LIMIT 1) und wird sichtbar gemeldet, statt still die erste zu nehmen.
+     */
     public static <T> T queryOne(String sql, RowMapper<T> mapper, Object... params) {
         return withConnection(c -> {
             try (PreparedStatement ps = prepare(c, sql, params); ResultSet rs = ps.executeQuery()) {
-                return rs.next() ? mapper.map(rs) : null;
+                if (!rs.next()) return null;
+                T result = mapper.map(rs);
+                if (rs.next()) throw new DbException("queryOne: mehr als eine Zeile für „" + sql + "“ – LIMIT 1 oder genauere Bedingung ergänzen", null);
+                return result;
             }
         });
     }

@@ -3,7 +3,6 @@ package de.fittrack.testsupport;
 import org.apache.catalina.Context;
 import org.apache.catalina.WebResourceRoot;
 import org.apache.catalina.loader.WebappLoader;
-import org.apache.catalina.servlets.DefaultServlet;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.webresources.DirResourceSet;
 import org.apache.catalina.webresources.StandardRoot;
@@ -76,8 +75,7 @@ public final class TestServer {
             // Ohne JSP-Unterstützung (wird nicht gebraucht); statische Dateien liefert das DefaultServlet
             tomcat.setAddDefaultWebXmlToWebapp(false);
             Context ctx = tomcat.addWebapp(CONTEXT, new File("src/main/webapp").getAbsolutePath());
-            Tomcat.addServlet(ctx, "default", new DefaultServlet());
-            ctx.addServletMappingDecoded("/", "default");
+            // Das DefaultServlet für statische Dateien steht in der web.xml (mit precompressed)
             WebResourceRoot resources = new StandardRoot(ctx);
             resources.addPreResources(new DirResourceSet(resources, "/WEB-INF/classes",
                     new File("target/classes").getAbsolutePath(), "/"));

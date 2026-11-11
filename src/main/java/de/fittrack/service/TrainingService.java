@@ -375,6 +375,10 @@ public final class TrainingService {
     }
 
     public static ObjectNode updateSessionDetails(long userId, long sessionId, ObjectNode patch) {
+        return Database.transaction(() -> updateSessionDetailsInTransaction(userId, sessionId, patch));
+    }
+
+    private static ObjectNode updateSessionDetailsInTransaction(long userId, long sessionId, ObjectNode patch) {
         ObjectNode session = PlanRepository.getSession(userId, sessionId);
         if (session == null) throw HttpError.notFound("Einheit nicht gefunden.");
         ObjectNode merged = session.deepCopy();
@@ -422,6 +426,11 @@ public final class TrainingService {
      * (zählt dann für KCAL Battery und Energielevel), alles andere entfernt es wieder.
      */
     public static ObjectNode setSessionStatus(long userId, long sessionId, String status, ObjectNode actual) {
+        // In einer Transaktion: Ein Doppelklick auf „Erledigt“ legt sonst zwei Trainings für eine Einheit an
+        return Database.transaction(() -> setSessionStatusInTransaction(userId, sessionId, status, actual));
+    }
+
+    private static ObjectNode setSessionStatusInTransaction(long userId, long sessionId, String status, ObjectNode actual) {
         ObjectNode session = PlanRepository.getSession(userId, sessionId);
         if (session == null) throw HttpError.notFound("Einheit nicht gefunden.");
         if (status.equals("done")) {
@@ -433,8 +442,10 @@ public final class TrainingService {
     }
 
     public static void deleteSession(long userId, long sessionId) {
-        WorkoutRepository.deletePlanWorkoutForSession(userId, sessionId);
-        if (!PlanRepository.deleteSession(userId, sessionId)) throw HttpError.notFound("Einheit nicht gefunden.");
+        Database.transaction(() -> {
+            WorkoutRepository.deletePlanWorkoutForSession(userId, sessionId);
+            if (!PlanRepository.deleteSession(userId, sessionId)) throw HttpError.notFound("Einheit nicht gefunden.");
+        });
     }
 
     /** Kalenderdatei (.ics) für einen Plan. */

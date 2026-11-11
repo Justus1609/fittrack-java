@@ -16,6 +16,10 @@ import java.util.List;
  *
  * Die Werte stammen unverändert aus shared/constants.js des Originals (exportiert nach constants.json),
  * damit Backend und Frontend dieselben Daten verwenden.
+ *
+ * Wichtig (Verbesserung 30): Die Felder sind gemeinsame Jackson-Objekte für alle Anfragen und nur zum Lesen da.
+ * Wer sie in eine Antwort oder ein anderes Objekt einbaut, nimmt {@link #copyOf}; ein versehentliches put()
+ * würde sonst die Daten aller Nutzer ändern. ConstantsTest prüft, dass Anfragen sie nicht verändern.
  */
 public final class Constants {
 
@@ -49,6 +53,16 @@ public final class Constants {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    /** Eigene Kopie einer Konstante, z. B. für JSON-Antworten (die Originale bleiben unverändert). */
+    public static <T extends JsonNode> T copyOf(T constant) {
+        return constant.deepCopy();
+    }
+
+    /** Fingerabdruck aller Konstanten (für Tests: bleiben sie über Anfragen hinweg unverändert?). */
+    public static String fingerprint() {
+        return Json.stringify(ALL);
     }
 
     /** Schlüssel eines Objekts in der ursprünglichen Reihenfolge (wie Object.keys). */

@@ -18,6 +18,8 @@ import java.util.Set;
  * Zusätzlicher CSRF-Schutz für ändernde Anfragen (requireSameOrigin im Original):
  *  - Kommt die Anfrage von einer fremden Website (Origin-Header), wird sie abgelehnt.
  *  - Anfragen mit Inhalt müssen JSON sein. Normale HTML-Formulare fremder Seiten können das nicht senden.
+ *  - Moderne Browser schicken Sec-Fetch-Site mit; „cross-site“ und „same-site“ werden abgelehnt (Verbesserung 34).
+ *    Der Header lässt sich von Webseiten nicht fälschen und greift auch, wenn kein Origin mitkommt.
  * Das Sitzungs-Cookie ist zusätzlich SameSite=Strict.
  */
 @WebFilter(filterName = "CsrfFilter", urlPatterns = "/api/*")
@@ -31,6 +33,10 @@ public class CsrfFilter extends HttpFilter {
         if (SAFE_METHODS.contains(req.getMethod().toUpperCase(Locale.ROOT))) {
             chain.doFilter(req, res);
             return;
+        }
+        String fetchSite = req.getHeader("Sec-Fetch-Site");
+        if (fetchSite != null && !fetchSite.equals("same-origin") && !fetchSite.equals("none")) {
+            throw HttpError.forbidden("Anfragen von fremden Websites sind nicht erlaubt.");
         }
         String origin = req.getHeader("Origin");
         if (origin != null && !origin.isEmpty()) {

@@ -42,10 +42,15 @@ public final class Cookies {
         return ctx == null || ctx.isEmpty() ? "/" : ctx;
     }
 
-    private static String attributes(HttpServletRequest req, String expires) {
+    /**
+     * Expires für alte Browser, Max-Age (Sekunden, hat Vorrang) für alle anderen – unabhängig von der Uhr
+     * des Rechners (Verbesserung 34).
+     */
+    private static String attributes(HttpServletRequest req, String expires, long maxAgeSeconds) {
         StringBuilder sb = new StringBuilder();
         sb.append("; Path=").append(path(req));
         sb.append("; Expires=").append(expires);
+        sb.append("; Max-Age=").append(Math.max(0, maxAgeSeconds));
         sb.append("; HttpOnly");
         if (AppConfig.get().secureCookies) sb.append("; Secure");
         sb.append("; SameSite=Strict");
@@ -53,11 +58,12 @@ public final class Cookies {
     }
 
     public static void setSession(HttpServletRequest req, HttpServletResponse res, String token, String expiresAtIso) {
-        String expires = HTTP_DATE.format(Instant.parse(expiresAtIso));
-        res.addHeader("Set-Cookie", SESSION_COOKIE + "=" + token + attributes(req, expires));
+        Instant expiresAt = Instant.parse(expiresAtIso);
+        long maxAge = expiresAt.getEpochSecond() - Instant.now().getEpochSecond();
+        res.addHeader("Set-Cookie", SESSION_COOKIE + "=" + token + attributes(req, HTTP_DATE.format(expiresAt), maxAge));
     }
 
     public static void clearSession(HttpServletRequest req, HttpServletResponse res) {
-        res.addHeader("Set-Cookie", SESSION_COOKIE + "=" + attributes(req, HTTP_DATE.format(Instant.EPOCH)));
+        res.addHeader("Set-Cookie", SESSION_COOKIE + "=" + attributes(req, HTTP_DATE.format(Instant.EPOCH), 0));
     }
 }
