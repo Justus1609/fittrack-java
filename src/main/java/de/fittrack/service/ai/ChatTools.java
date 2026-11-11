@@ -131,7 +131,7 @@ public final class ChatTools {
 
     private static Range range(JsonNode input, int maxDays) {
         String from = Validate.isoDate(input.get("from"), "Startdatum");
-        String to = Validate.isoDate(input.get("to"), "Enddatum", false, from, null);
+        String to = Validate.date(input.get("to"), "Enddatum").notBefore(from).get();
         if (Dates.diffDays(from, to) > maxDays) throw new ToolException("Zeitraum zu lang (höchstens " + maxDays + " Tage).");
         return new Range(from, to);
     }
@@ -200,7 +200,7 @@ public final class ChatTools {
         });
 
         HANDLERS.put("get_energy_level", (userId, input, today) -> {
-            String date = Validate.isoDate(input.get("date"), "Tag", true, null, today);
+            String date = Validate.date(input.get("date"), "Tag").optional().notAfter(today).get();
             if (date == null) date = today;
             ObjectNode e = Analytics.computeEnergy(userId, date);
             ArrayNode components = Json.arr();
@@ -297,7 +297,7 @@ public final class ChatTools {
         });
 
         HANDLERS.put("get_nutrition_day", (userId, input, today) -> {
-            String date = Validate.isoDate(input.get("date"), "Tag", true, null, today);
+            String date = Validate.date(input.get("date"), "Tag").optional().notAfter(today).get();
             if (date == null) date = today;
             ObjectNode d = NutritionService.dayOverview(userId, date);
             ArrayNode meals = Json.arr();
@@ -306,7 +306,7 @@ public final class ChatTools {
                 for (JsonNode it : m.get("items")) {
                     JsonNode grams = it.get("grams");
                     String g = Json.truthy(grams) ? " " + Math.round(grams.asDouble()) + " g" : "";
-                    items.add(Validators.js(it.get("name")) + g + " (" + Validators.js(it.get("kcal")) + " kcal)");
+                    items.add(Js.text(it.get("name")) + g + " (" + Js.text(it.get("kcal")) + " kcal)");
                 }
                 meals.add(Json.obj("meal", m.get("label"), "kcal", m.get("totals").get("kcal"), "items", items));
             }

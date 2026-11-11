@@ -38,7 +38,7 @@ public class NutritionServlet extends ApiServlet {
                 "ai", AiProviders.aiInfo(UserRepository.findById(r.userId()))));
 
         // ---------------------------------------------------------- Lebensmittel
-        get("/nutrition/foods/search", r -> FoodService.searchFoods(r.userId(), Validate.text(r.q("q"), "Suchbegriff", 2, 60, false)));
+        get("/nutrition/foods/search", r -> FoodService.searchFoods(r.userId(), Validate.text(r.q("q"), "Suchbegriff").length(2, 60).get()));
         get("/nutrition/foods/custom", r -> Json.obj("foods", Json.arr(NutritionRepository.listCustomFoods(r.userId()))));
         post("/nutrition/foods/custom", this::createCustomFood);
         delete("/nutrition/foods/custom/:id", r -> {
@@ -192,7 +192,7 @@ public class NutritionServlet extends ApiServlet {
         JsonNode dietValue = body.get("diet");
         String diet = Validate.oneOf(dietValue == null || dietValue.isNull() ? Json.node("all") : dietValue, "Ernährungsform", Constants.DIETS);
         JsonNode mealsValue = body.get("mealsPerDay");
-        double mealsNumber = mealsValue == null || mealsValue.isNull() ? 4 : jsNumber(mealsValue);
+        double mealsNumber = mealsValue == null || mealsValue.isNull() ? 4 : Js.number(mealsValue);
         if (mealsNumber != 3 && mealsNumber != 4 && mealsNumber != 5) throw HttpError.badRequest("Mahlzeiten pro Tag hat einen ungültigen Wert.");
         int mealsPerDay = (int) mealsNumber;
         List<String> exclude = new ArrayList<>();
@@ -212,13 +212,5 @@ public class NutritionServlet extends ApiServlet {
             }
         }
         return null;
-    }
-
-    /** Number(x) wie in JavaScript. */
-    private static double jsNumber(JsonNode v) {
-        if (v.isNumber()) return v.doubleValue();
-        if (v.isTextual()) return Js.toNumber(v.textValue());
-        if (v.isBoolean()) return v.booleanValue() ? 1 : 0;
-        return Double.NaN;
     }
 }

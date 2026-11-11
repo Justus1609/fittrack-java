@@ -38,7 +38,6 @@ public final class NdjsonStream implements AutoCloseable {
         return t;
     });
 
-    private final HttpServletResponse res;
     private final ServletOutputStream out;
     private final StreamSignal signal = new StreamSignal();
     private final ScheduledFuture<?> heartbeat;
@@ -46,7 +45,7 @@ public final class NdjsonStream implements AutoCloseable {
     private boolean ended;
 
     private NdjsonStream(HttpServletResponse res) throws IOException {
-        this.res = res;
+
         res.setStatus(200);
         res.setContentType("application/x-ndjson");
         res.setCharacterEncoding("UTF-8");
@@ -119,9 +118,5 @@ public final class NdjsonStream implements AutoCloseable {
     @Override
     public void close() {
         end();
-    }
-
-    HttpServletResponse response() {
-        return res;
     }
 }

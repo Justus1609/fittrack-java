@@ -24,6 +24,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import de.fittrack.config.AppConfig;
 import de.fittrack.domain.Constants;
 import de.fittrack.domain.Dates;
+import de.fittrack.lib.Js;
 import de.fittrack.lib.Json;
 
 import java.util.ArrayList;
@@ -283,10 +284,6 @@ public final class ClaudeProvider implements PlanProvider {
             - Abwechslung: dasselbe Gericht höchstens zweimal pro Woche.
             Der Server rechnet die Nährwerte nach und passt die Portionen bei Bedarf leicht an.""";
 
-    private static String num(JsonNode v) {
-        return Validators.js(v);
-    }
-
     static String mealPrompt(MealInput input, List<ObjectNode> foods, List<MealGenerator.Share> split) {
         Map<String, String> dietLabels = Map.of("all", "alles", "vegetarian", "vegetarisch", "vegan", "vegan");
         List<String> lines = new ArrayList<>();
@@ -301,14 +298,14 @@ public final class ClaudeProvider implements PlanProvider {
         lines.add("");
         lines.add("Tagesziele:");
         for (ObjectNode d : input.days()) {
-            lines.add("- " + d.get("date").asText() + ": " + num(d.get("kcal")) + " kcal, mindestens " + num(d.get("protein")) + " g Eiweiß");
+            lines.add("- " + d.get("date").asText() + ": " + Js.text(d.get("kcal")) + " kcal, mindestens " + Js.text(d.get("protein")) + " g Eiweiß");
         }
         lines.add("");
         lines.add("Lebensmittel (foodId | Name | kcal | Eiweiß | Kohlenhydrate | Fett, je 100 g):");
         for (ObjectNode f : foods) {
             JsonNode p = f.get("per100");
-            lines.add(f.get("ref").asText() + " | " + f.get("name").asText() + " | " + num(p.get("kcal")) + " | " + num(p.get("protein"))
-                    + " | " + num(p.get("carbs")) + " | " + num(p.get("fat")));
+            lines.add(f.get("ref").asText() + " | " + f.get("name").asText() + " | " + Js.text(p.get("kcal")) + " | " + Js.text(p.get("protein"))
+                    + " | " + Js.text(p.get("carbs")) + " | " + Js.text(p.get("fat")));
         }
         return String.join("\n", lines);
     }

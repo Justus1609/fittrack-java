@@ -136,7 +136,7 @@ public final class UsdaProvider {
             JsonNode num = x.get("nutrientNumber");
             if (num == null || num.isNull()) num = x.path("nutrient").get("number");
             if (num == null || num.isNull()) num = x.get("number");
-            if (n.numbers().contains(jsString(num))) {
+            if (n.numbers().contains(Js.text(num))) {
                 hit = x;
                 break;
             }
@@ -145,19 +145,11 @@ public final class UsdaProvider {
         return finite(value) ? value.doubleValue() : null;
     }
 
-    /** String(x) wie in JavaScript. */
-    private static String jsString(JsonNode v) {
-        if (v == null || v.isMissingNode()) return "undefined";
-        if (v.isNull()) return "null";
-        if (v.isNumber()) return Js.numberToString(v.doubleValue());
-        return v.asText();
-    }
-
     private static final Pattern WS = Pattern.compile("[\\s\\u000B\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]+");
 
     /** „OATS, ROLLED“ → „Oats, rolled“ (manche Einträge sind komplett großgeschrieben). */
     private static String cleanName(JsonNode text) {
-        String raw = text == null || text.isNull() || text.isMissingNode() ? "" : jsString(text);
+        String raw = text == null || text.isNull() || text.isMissingNode() ? "" : Js.text(text);
         String name = WS.matcher(Js.trim(raw)).replaceAll(" ");
         if (name.equals(name.toUpperCase(Locale.ROOT))) {
             return name.isEmpty() ? "" : name.substring(0, 1) + name.substring(1).toLowerCase(Locale.ROOT);
@@ -199,12 +191,12 @@ public final class UsdaProvider {
                 JsonNode unitName = p.path("measureUnit").get("name");
                 String unit = Json.truthy(unitName) && !"undetermined".equals(unitName.asText()) ? unitName.asText() : "";
                 String label;
-                if (truthyText(p.get("disseminationText"))) label = jsString(p.get("disseminationText"));
-                else if (truthyText(p.get("portionDescription"))) label = jsString(p.get("portionDescription"));
+                if (truthyText(p.get("disseminationText"))) label = Js.text(p.get("disseminationText"));
+                else if (truthyText(p.get("portionDescription"))) label = Js.text(p.get("portionDescription"));
                 else {
                     List<String> parts = new ArrayList<>();
                     for (JsonNode x : new JsonNode[] {p.get("amount"), unit.isEmpty() ? null : Json.node(unit), p.get("modifier")}) {
-                        if (Json.truthy(x) && !FOUR_DIGITS.matcher(jsString(x)).find()) parts.add(jsString(x));
+                        if (Json.truthy(x) && !FOUR_DIGITS.matcher(Js.text(x)).find()) parts.add(Js.text(x));
                     }
                     label = String.join(" ", parts);
                 }
@@ -240,11 +232,11 @@ public final class UsdaProvider {
         else {
             JsonNode d = fc == null ? null : fc.get("description");
             if (d == null || d.isNull()) d = raw.path("wweiaFoodCategory").get("wweiaFoodCategoryDescription");
-            category = d == null || d.isNull() || d.isMissingNode() ? null : jsString(d);
+            category = d == null || d.isNull() || d.isMissingNode() ? null : Js.text(d);
         }
         if (category != null && !category.isEmpty() && !NOT_INCLUDED.matcher(category).find()) return category;
         JsonNode dataType = raw.get("dataType");
-        return dataType == null || dataType.isNull() ? "USDA" : jsString(dataType);
+        return dataType == null || dataType.isNull() ? "USDA" : Js.text(dataType);
     }
 
     /** Wandelt einen USDA-Eintrag in das gemeinsame Lebensmittel-Format um (null, wenn Nährwerte fehlen). */
@@ -263,7 +255,7 @@ public final class UsdaProvider {
         }
         if (kcal == null || (protein == null && fat == null && carbs == null)) return null;
         Double fiber = nutrient(list, FIBER);
-        String fdcId = jsString(raw.get("fdcId"));
+        String fdcId = Js.text(raw.get("fdcId"));
         return Json.obj(
                 "ref", "usda:" + fdcId,
                 "provider", "usda",

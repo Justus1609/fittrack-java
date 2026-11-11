@@ -136,13 +136,13 @@ public final class DemoChat {
                 List<String> planLines = new ArrayList<>();
                 for (JsonNode p : plans) {
                     String event = Json.truthy(p.get("eventDate")) ? ", Wettkampf am " + day(p.get("eventDate")) : "";
-                    planLines.add("- " + Validators.js(p.get("title")) + ": " + Validators.js(p.get("sessionsDone")) + " von "
-                            + Validators.js(p.get("sessionsTotal")) + " Einheiten erledigt" + event);
+                    planLines.add("- " + Js.text(p.get("title")) + ": " + Js.text(p.get("sessionsDone")) + " von "
+                            + Js.text(p.get("sessionsTotal")) + " Einheiten erledigt" + event);
                 }
                 List<String> next = new ArrayList<>();
                 for (JsonNode s : sessions.subList(0, Math.min(3, sessions.size()))) {
-                    next.add("- " + day(s.get("date")) + ": " + Validators.js(s.get("title")) + " (" + Validators.js(s.get("durationMin")) + " min, "
-                            + Validators.js(s.get("intensity")) + ")");
+                    next.add("- " + day(s.get("date")) + ": " + Js.text(s.get("title")) + " (" + Js.text(s.get("durationMin")) + " min, "
+                            + Js.text(s.get("intensity")) + ")");
                 }
                 return "Deine aktiven Pläne:\n" + String.join("\n", planLines) + (next.isEmpty() ? "" : "\n\nAls Nächstes:\n" + String.join("\n", next));
             }

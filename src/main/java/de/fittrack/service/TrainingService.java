@@ -288,19 +288,19 @@ public final class TrainingService {
             JsonNode dist = s.get("distanceKm");
             StringBuilder first = new StringBuilder();
             first.append(sportLabel != null ? sportLabel : sport).append(" · ").append(intensityLabel != null ? intensityLabel : "")
-                    .append(" · ").append(jsText(s.get("durationMin"))).append(" min");
-            if (Json.truthy(dist)) first.append(" · ca. ").append(jsText(dist).replaceFirst("\\.", ",")).append(" km");
+                    .append(" · ").append(Js.text(s.get("durationMin"))).append(" min");
+            if (Json.truthy(dist)) first.append(" · ca. ").append(Js.text(dist).replaceFirst("\\.", ",")).append(" km");
             List<String> details = new ArrayList<>();
             details.add(first.toString());
             String description = Json.str(s, "description");
             if (description != null && !description.isEmpty()) details.add(description);
             for (JsonNode st : Json.arrOrEmpty(s, "steps")) {
                 JsonNode dm = st.get("durationMin");
-                details.add("• " + jsText(st.get("label")) + (Json.truthy(dm) ? " (" + jsText(dm) + " min)" : ""));
+                details.add("• " + Js.text(st.get("label")) + (Json.truthy(dm) ? " (" + Js.text(dm) + " min)" : ""));
             }
             int weekday = LocalDate.parse(s.get("date").asText()).getDayOfWeek().getValue() - 1;
             JsonNode week = s.get("week");
-            details.add(Constants.weekdayLong(weekday) + ", Woche " + (week == null || week.isNull() ? "–" : jsText(week)) + " · " + planTitle);
+            details.add(Constants.weekdayLong(weekday) + ", Woche " + (week == null || week.isNull() ? "–" : Js.text(week)) + " · " + planTitle);
             String status = Json.str(s, "status");
             JsonNode duration = s.get("durationMin");
             events.add(new Ics.Event(
@@ -308,18 +308,10 @@ public final class TrainingService {
                     s.get("date").asText(),
                     time,
                     duration != null && duration.isNumber() ? (int) Math.round(duration.doubleValue()) : null,
-                    ("done".equals(status) ? "✓ " : "") + jsText(s.get("title")),
+                    ("done".equals(status) ? "✓ " : "") + Js.text(s.get("title")),
                     String.join("\n", details),
                     sportLabel != null ? sportLabel : "Training"));
         }
         return new Calendar("trainingsplan-" + plan.get("id").asText() + ".ics", Ics.buildCalendar(planTitle, events));
-    }
-
-    /** `${value}` wie in JavaScript. */
-    private static String jsText(JsonNode v) {
-        if (v == null || v.isMissingNode()) return "undefined";
-        if (v.isNull()) return "null";
-        if (v.isNumber()) return Js.numberToString(v.doubleValue());
-        return v.asText();
     }
 }

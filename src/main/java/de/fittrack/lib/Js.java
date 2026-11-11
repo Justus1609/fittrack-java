@@ -1,10 +1,14 @@
 package de.fittrack.lib;
 
+import com.fasterxml.jackson.databind.JsonNode;
+
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
 import java.text.Normalizer;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
@@ -95,5 +99,35 @@ public final class Js {
     /** Wie text.normalize('NFD').replace(/[̀-ͯ]/g, ''): Akzente entfernen. */
     public static String stripAccents(String text) {
         return Normalizer.normalize(text, Normalizer.Form.NFD).replaceAll("[\\u0300-\\u036f]", "");
+    }
+
+    // ------------------------------------------------------------------ JSON-Werte wie in JavaScript
+
+    /**
+     * Ein JSON-Wert so, wie JavaScript ihn in ein Template-Literal ({@code `${x}`}) bzw. String(x) einsetzt:
+     * fehlend → "undefined", null → "null", Zahlen ohne ".0", Listen kommagetrennt.
+     */
+    public static String text(JsonNode v) {
+        if (v == null || v.isMissingNode()) return "undefined";
+        if (v.isNull()) return "null";
+        if (v.isNumber()) return numberToString(v.doubleValue());
+        if (v.isTextual()) return v.textValue();
+        if (v.isBoolean()) return String.valueOf(v.booleanValue());
+        if (v.isArray()) {
+            List<String> parts = new ArrayList<>();
+            v.forEach(x -> parts.add(x.isNull() ? "" : text(x)));
+            return String.join(",", parts);
+        }
+        return "[object Object]";
+    }
+
+    /** Number(x) für einen JSON-Wert: fehlend → NaN, null → 0, true → 1, Text wird geparst, Objekte → NaN. */
+    public static double number(JsonNode v) {
+        if (v == null || v.isMissingNode()) return Double.NaN;
+        if (v.isNull()) return 0;
+        if (v.isNumber()) return v.doubleValue();
+        if (v.isBoolean()) return v.booleanValue() ? 1 : 0;
+        if (v.isTextual()) return toNumber(v.textValue());
+        return Double.NaN;
     }
 }

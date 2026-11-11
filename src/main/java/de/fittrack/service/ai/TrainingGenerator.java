@@ -718,18 +718,9 @@ public final class TrainingGenerator {
     public static double enduranceMinutes(Iterable<JsonNode> sessions) {
         double sum = 0;
         for (JsonNode s : sessions) {
-            if (isEndurance(s) && !"wettkampf".equals(Json.str(s, "intensity"))) sum = sum + jsNumber(s.get("durationMin"));
+            if (isEndurance(s) && !"wettkampf".equals(Json.str(s, "intensity"))) sum = sum + Js.number(s.get("durationMin"));
         }
         return sum;
-    }
-
-    /** Wie sum + s.durationMin in JavaScript (fehlend → NaN). */
-    private static double jsNumber(JsonNode v) {
-        if (v == null || v.isMissingNode()) return Double.NaN;
-        if (v.isNumber()) return v.doubleValue();
-        if (v.isNull()) return 0;
-        if (v.isTextual()) return Js.toNumber(v.textValue());
-        return Double.NaN;
     }
 
     /** Erlaubter Umfang nach der 10-%-Regel (bei sehr kleinen Umfängen mind. +5 min wegen Rundung). */
@@ -910,11 +901,5 @@ public final class TrainingGenerator {
                         + "Lockere Einheiten bilden die Basis, harte Einheiten sind gezielt verteilt.",
                 "planStart", planStart,
                 "weeks", Json.arr(weekList));
-    }
-
-    /** Hilfe für Tests und Validatoren: Sessions einer Woche als Liste. */
-    static List<JsonNode> sessionsOf(JsonNode week) {
-        JsonNode s = week.get("sessions");
-        return s instanceof ArrayNode a ? list(a) : List.of();
     }
 }

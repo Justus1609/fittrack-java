@@ -33,7 +33,7 @@ public final class Validate {
 
     // ------------------------------------------------------------------ Text
 
-    public static String text(JsonNode value, String label, int min, int max, boolean optional) {
+    private static String text(JsonNode value, String label, int min, int max, boolean optional) {
         if (isEmpty(value)) {
             if (optional) return null;
             throw HttpError.badRequest(label + " fehlt.");
@@ -48,6 +48,44 @@ public final class Validate {
         return v;
     }
 
+    /** Text mit Mindestlänge, z. B. {@code Validate.text(r.q("q"), "Suchbegriff").length(2, 60).get()}. */
+    public static TextRule text(JsonNode value, String label) {
+        return new TextRule(value, label);
+    }
+
+    /** Regeln für einen Text; {@link #get()} prüft und liefert den getrimmten Wert. */
+    public static final class TextRule {
+        private final JsonNode value;
+        private final String label;
+        private int min = 1;
+        private int max = Integer.MAX_VALUE;
+        private boolean optional;
+
+        private TextRule(JsonNode value, String label) {
+            this.value = value;
+            this.label = label;
+        }
+
+        public TextRule length(int min, int max) {
+            this.min = min;
+            this.max = max;
+            return this;
+        }
+
+        public TextRule optional() {
+            return optional(true);
+        }
+
+        public TextRule optional(boolean optional) {
+            this.optional = optional;
+            return this;
+        }
+
+        public String get() {
+            return text(value, label, min, max, optional);
+        }
+    }
+
     /** Pflichttext mit mindestens 1 Zeichen. */
     public static String text(JsonNode value, String label, int max) {
         return text(value, label, 1, max, false);
@@ -60,7 +98,7 @@ public final class Validate {
 
     // ------------------------------------------------------------------ Zahlen
 
-    public static Double number(JsonNode value, String label, double min, double max, boolean integer, boolean optional) {
+    private static Double number(JsonNode value, String label, double min, double max, boolean integer, boolean optional) {
         if (isEmpty(value)) {
             if (optional) return null;
             throw HttpError.badRequest(label + " fehlt.");
@@ -79,6 +117,53 @@ public final class Validate {
 
     private static String fmt(double x) {
         return Js.numberToString(x).replaceFirst("\\.", ",");
+    }
+
+    /**
+     * Zahl mit sprechenden Regeln, z. B. {@code Validate.num(body.get("durationMin"), "Dauer").between(5, 600).integer().optional(partial).get()}.
+     */
+    public static NumberRule num(JsonNode value, String label) {
+        return new NumberRule(value, label);
+    }
+
+    /** Regeln für eine Zahl; {@link #get()} prüft und liefert den Wert (null, wenn optional und leer). */
+    public static final class NumberRule {
+        private final JsonNode value;
+        private final String label;
+        private double min = -Double.MAX_VALUE;
+        private double max = Double.MAX_VALUE;
+        private boolean integer;
+        private boolean optional;
+
+        private NumberRule(JsonNode value, String label) {
+            this.value = value;
+            this.label = label;
+        }
+
+        public NumberRule between(double min, double max) {
+            this.min = min;
+            this.max = max;
+            return this;
+        }
+
+        /** Nur ganze Zahlen. */
+        public NumberRule integer() {
+            this.integer = true;
+            return this;
+        }
+
+        public NumberRule optional() {
+            return optional(true);
+        }
+
+        public NumberRule optional(boolean optional) {
+            this.optional = optional;
+            return this;
+        }
+
+        public Double get() {
+            return number(value, label, min, max, integer, optional);
+        }
     }
 
     /** Pflichtzahl in einem Bereich. */
@@ -113,24 +198,68 @@ public final class Validate {
 
     // ------------------------------------------------------------------ Datum
 
-    public static String isoDate(JsonNode value, String label, boolean optional, String min, String max) {
-        if (isEmpty(value)) {
-            if (optional) return null;
-            throw HttpError.badRequest(label + " fehlt.");
+    /**
+     * Datum im Format JJJJ-MM-TT mit sprechenden Zusatzregeln, z. B.
+     * {@code Validate.date(body.get("date"), "Datum").notAfter(today).get()}.
+     */
+    public static DateRule date(JsonNode value, String label) {
+        return new DateRule(value, label);
+    }
+
+    /** Regeln für ein Datum; {@link #get()} prüft und liefert den Wert. */
+    public static final class DateRule {
+        private final JsonNode value;
+        private final String label;
+        private boolean optional;
+        private String min;
+        private String max;
+
+        private DateRule(JsonNode value, String label) {
+            this.value = value;
+            this.label = label;
         }
-        String v = value.isTextual() ? value.textValue() : null;
-        if (!Dates.isIsoDate(v)) throw HttpError.badRequest(label + " ist kein gültiges Datum (JJJJ-MM-TT).");
-        if (min != null && v.compareTo(min) < 0) throw HttpError.badRequest(label + " darf nicht vor dem " + min + " liegen.");
-        if (max != null && v.compareTo(max) > 0) throw HttpError.badRequest(label + " darf nicht nach dem " + max + " liegen.");
-        return v;
+
+        /** Fehlender Wert ist erlaubt ({@link #get()} liefert dann null). */
+        public DateRule optional() {
+            return optional(true);
+        }
+
+        public DateRule optional(boolean optional) {
+            this.optional = optional;
+            return this;
+        }
+
+        /** Frühestens an diesem Tag (null = keine Grenze). */
+        public DateRule notBefore(String min) {
+            this.min = min;
+            return this;
+        }
+
+        /** Spätestens an diesem Tag (null = keine Grenze). */
+        public DateRule notAfter(String max) {
+            this.max = max;
+            return this;
+        }
+
+        public String get() {
+            if (isEmpty(value)) {
+                if (optional) return null;
+                throw HttpError.badRequest(label + " fehlt.");
+            }
+            String v = value.isTextual() ? value.textValue() : null;
+            if (!Dates.isIsoDate(v)) throw HttpError.badRequest(label + " ist kein gültiges Datum (JJJJ-MM-TT).");
+            if (min != null && v.compareTo(min) < 0) throw HttpError.badRequest(label + " darf nicht vor dem " + min + " liegen.");
+            if (max != null && v.compareTo(max) > 0) throw HttpError.badRequest(label + " darf nicht nach dem " + max + " liegen.");
+            return v;
+        }
     }
 
     public static String isoDate(JsonNode value, String label) {
-        return isoDate(value, label, false, null, null);
+        return date(value, label).get();
     }
 
     public static String isoDateOpt(JsonNode value, String label) {
-        return isoDate(value, label, true, null, null);
+        return date(value, label).optional().get();
     }
 
     // ------------------------------------------------------------------ Auswahl, Wahrheitswert, Liste, Objekt

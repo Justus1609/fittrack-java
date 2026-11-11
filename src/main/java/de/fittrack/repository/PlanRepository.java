@@ -1,6 +1,5 @@
 package de.fittrack.repository;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import de.fittrack.db.Database;
 import de.fittrack.domain.Dates;
@@ -212,10 +211,5 @@ public final class PlanRepository {
                 + " WHERE s.user_id = ? AND p.status = 'active' AND s.date = ? AND s.status = 'planned'"
                 + " AND s.sport IN (" + placeholders + ") ORDER BY s.id LIMIT 1";
         return Database.queryOne(sql, PlanRepository::mapSession, params.toArray());
-    }
-
-    /** Hilfe: Daten einer Einheit ohne Spaltenfelder (für Tests). */
-    static JsonNode raw(long userId, String enc) {
-        return Crypto.unseal(SESSION_CTX, userId, enc);
     }
 }

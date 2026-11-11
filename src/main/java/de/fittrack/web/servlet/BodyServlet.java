@@ -73,7 +73,7 @@ public class BodyServlet extends ApiServlet {
         ObjectNode body = r.bodyObject();
         String type = Validate.oneOf(body.get("type"), "Messwert", Constants.METRIC_TYPES);
         JsonNode def = Constants.METRIC_TYPES.get(type);
-        String date = Validate.isoDate(body.get("date"), "Datum", false, null, Dates.todayIso());
+        String date = Validate.date(body.get("date"), "Datum").notAfter(Dates.todayIso()).get();
         double value = Validate.number(body.get("value"), def.get("label").asText(), def.get("min").asDouble(), def.get("max").asDouble());
         double rounded = def.get("decimals").asInt() == 0 ? Math.round(value) : Js.round1(value);
         MetricRepository.upsertMetric(r.userId(), date, type, rounded, "manual");

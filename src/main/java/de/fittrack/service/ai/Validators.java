@@ -46,31 +46,6 @@ public final class Validators {
         }
     }
 
-    /** Wert wie in einem JavaScript-Template-String: `${value}`. */
-    static String js(JsonNode v) {
-        if (v == null || v.isMissingNode()) return "undefined";
-        if (v.isNull()) return "null";
-        if (v.isNumber()) return Js.numberToString(v.doubleValue());
-        if (v.isTextual()) return v.textValue();
-        if (v.isBoolean()) return String.valueOf(v.booleanValue());
-        if (v.isArray()) {
-            List<String> parts = new ArrayList<>();
-            v.forEach(x -> parts.add(x.isNull() ? "" : js(x)));
-            return String.join(",", parts);
-        }
-        return "[object Object]";
-    }
-
-    /** Zahl für Vergleiche wie in JavaScript ("30" ≥ 5 ist wahr, fehlend ist NaN). */
-    private static double cmp(JsonNode v) {
-        if (v == null || v.isMissingNode()) return Double.NaN;
-        if (v.isNull()) return 0;
-        if (v.isNumber()) return v.doubleValue();
-        if (v.isBoolean()) return v.booleanValue() ? 1 : 0;
-        if (v.isTextual()) return Js.toNumber(v.textValue());
-        return Double.NaN;
-    }
-
     private static boolean isKey(JsonNode s) {
         String i = Json.str(s, "intensity");
         return Json.truthy(s.get("key")) || "hart".equals(i) || "wettkampf".equals(i);
@@ -101,18 +76,18 @@ public final class Validators {
         for (JsonNode w : items(weekArr)) {
             JsonNode sessions = w.get("sessions");
             if (sessions == null || !sessions.isArray()) {
-                structure.add("Woche " + js(w.get("week")) + ": Einheiten fehlen.");
+                structure.add("Woche " + Js.text(w.get("week")) + ": Einheiten fehlen.");
                 continue;
             }
             for (JsonNode s : sessions) {
-                String week = js(w.get("week"));
-                if (!known(Constants.SPORTS, s.get("sport"))) structure.add("Woche " + week + ": unbekannte Sportart „" + js(s.get("sport")) + "“.");
-                if (!known(Constants.INTENSITIES, s.get("intensity"))) structure.add("Woche " + week + ": unbekannte Intensität „" + js(s.get("intensity")) + "“.");
+                String week = Js.text(w.get("week"));
+                if (!known(Constants.SPORTS, s.get("sport"))) structure.add("Woche " + week + ": unbekannte Sportart „" + Js.text(s.get("sport")) + "“.");
+                if (!known(Constants.INTENSITIES, s.get("intensity"))) structure.add("Woche " + week + ": unbekannte Intensität „" + Js.text(s.get("intensity")) + "“.");
                 JsonNode day = s.get("day");
                 boolean integer = day != null && day.isNumber() && day.doubleValue() == Math.rint(day.doubleValue()) && Double.isFinite(day.doubleValue());
                 if (!integer || day.doubleValue() < 0 || day.doubleValue() > 6) structure.add("Woche " + week + ": ungültiger Wochentag.");
-                double dur = cmp(s.get("durationMin"));
-                if (!(dur >= 5 && dur <= 360)) structure.add("Woche " + week + ": Dauer „" + js(s.get("title")) + "“ unplausibel.");
+                double dur = Js.number(s.get("durationMin"));
+                if (!(dur >= 5 && dur <= 360)) structure.add("Woche " + week + ": Dauer „" + Js.text(s.get("title")) + "“ unplausibel.");
                 JsonNode title = s.get("title");
                 if (title == null || !title.isTextual() || Js.trim(title.textValue()).isEmpty()) structure.add("Woche " + week + ": Einheit ohne Titel.");
             }
@@ -132,7 +107,7 @@ public final class Validators {
             for (JsonNode w : weekList) {
                 for (JsonNode s : w.get("sessions")) {
                     if (!"wettkampf".equals(Json.str(s, "intensity")) && !allowed.contains(s.get("day").asInt())) {
-                        problems.add("Woche " + js(w.get("week")) + ": „" + js(s.get("title")) + "“ liegt auf einem freien Tag.");
+                        problems.add("Woche " + Js.text(w.get("week")) + ": „" + Js.text(s.get("title")) + "“ liegt auf einem freien Tag.");
                     }
                 }
             }
@@ -144,7 +119,7 @@ public final class Validators {
         for (JsonNode w : weekList) {
             Set<Integer> used = new HashSet<>();
             for (JsonNode s : w.get("sessions")) used.add(s.get("day").asInt());
-            if (used.size() > 6) rest.add("Woche " + js(w.get("week")) + " hat keinen Ruhetag.");
+            if (used.size() > 6) rest.add("Woche " + Js.text(w.get("week")) + " hat keinen Ruhetag.");
         }
         c.add("rest", "Mindestens ein Ruhetag pro Woche", "error", rest);
 
@@ -169,7 +144,7 @@ public final class Validators {
         for (JsonNode w : weekList) {
             int count = 0;
             for (JsonNode s : w.get("sessions")) if ("hart".equals(Json.str(s, "intensity"))) count++;
-            if (count > 2) hard.add("Woche " + js(w.get("week")) + ": " + count + " harte Einheiten.");
+            if (count > 2) hard.add("Woche " + Js.text(w.get("week")) + ": " + count + " harte Einheiten.");
         }
         c.add("hard", "Höchstens 2 harte Einheiten pro Woche", "error", hard);
 
@@ -177,8 +152,8 @@ public final class Validators {
         List<String> duration = new ArrayList<>();
         for (JsonNode w : weekList) {
             for (JsonNode s : w.get("sessions")) {
-                if (!"wettkampf".equals(Json.str(s, "intensity")) && cmp(s.get("durationMin")) > 300) {
-                    duration.add("Woche " + js(w.get("week")) + ": „" + js(s.get("title")) + "“ dauert " + js(s.get("durationMin")) + " min.");
+                if (!"wettkampf".equals(Json.str(s, "intensity")) && Js.number(s.get("durationMin")) > 300) {
+                    duration.add("Woche " + Js.text(w.get("week")) + ": „" + Js.text(s.get("title")) + "“ dauert " + Js.text(s.get("durationMin")) + " min.");
                 }
             }
         }
@@ -192,7 +167,7 @@ public final class Validators {
             for (JsonNode s : w.get("sessions")) if (isKey(s)) keyDays.add(wi * 7 + s.get("day").asInt());
             keyDays.sort(Integer::compare);
             for (int i = 1; i < keyDays.size(); i += 1) {
-                if (keyDays.get(i) - keyDays.get(i - 1) == 1) backToBack.add("Woche " + js(w.get("week")) + ": zwei Schlüsseleinheiten direkt hintereinander.");
+                if (keyDays.get(i) - keyDays.get(i - 1) == 1) backToBack.add("Woche " + Js.text(w.get("week")) + ": zwei Schlüsseleinheiten direkt hintereinander.");
             }
         }
         c.add("spacing", "Harte Einheiten mit Erholungstag dazwischen", "warning", backToBack);
@@ -201,7 +176,7 @@ public final class Validators {
         double[] totals = new double[weekList.size()];
         for (int i = 0; i < weekList.size(); i++) {
             double sum = 0;
-            for (JsonNode s : weekList.get(i).get("sessions")) sum = sum + ("wettkampf".equals(Json.str(s, "intensity")) ? 0 : cmp(s.get("durationMin")));
+            for (JsonNode s : weekList.get(i).get("sessions")) sum = sum + ("wettkampf".equals(Json.str(s, "intensity")) ? 0 : Js.number(s.get("durationMin")));
             totals[i] = sum;
         }
         List<String> recovery = new ArrayList<>();
@@ -235,14 +210,14 @@ public final class Validators {
         }
         for (JsonNode day : items(dayArr)) {
             JsonNode meals = day.get("meals");
-            String date = js(day.get("date"));
+            String date = Js.text(day.get("date"));
             if (meals == null || !meals.isArray() || meals.isEmpty()) structure.add(date + ": keine Mahlzeiten.");
             for (JsonNode meal : items(meals)) {
-                if (!known(Constants.MEALS, meal.get("meal"))) structure.add(date + ": unbekannte Mahlzeit „" + js(meal.get("meal")) + "“.");
+                if (!known(Constants.MEALS, meal.get("meal"))) structure.add(date + ": unbekannte Mahlzeit „" + Js.text(meal.get("meal")) + "“.");
                 for (JsonNode item : items(meal.get("items"))) {
-                    if (!Json.truthy(item.get("food"))) structure.add(date + ": unbekanntes Lebensmittel „" + js(item.get("foodId")) + "“.");
-                    double grams = cmp(item.get("grams"));
-                    if (!(grams > 0 && grams <= 1500)) structure.add(date + ": Menge unplausibel (" + js(item.get("grams")) + " g).");
+                    if (!Json.truthy(item.get("food"))) structure.add(date + ": unbekanntes Lebensmittel „" + Js.text(item.get("foodId")) + "“.");
+                    double grams = Js.number(item.get("grams"));
+                    if (!(grams > 0 && grams <= 1500)) structure.add(date + ": Menge unplausibel (" + Js.text(item.get("grams")) + " g).");
                 }
             }
         }
@@ -255,8 +230,8 @@ public final class Validators {
         Set<String> dietProblems = new LinkedHashSet<>();
         for (JsonNode food : allFoods) {
             String foodDiet = Json.str(food, "diet");
-            if ("vegan".equals(diet) && !"vegan".equals(foodDiet)) dietProblems.add(js(food.get("name")) + " ist nicht vegan.");
-            if ("vegetarian".equals(diet) && "omni".equals(foodDiet)) dietProblems.add(js(food.get("name")) + " ist nicht vegetarisch.");
+            if ("vegan".equals(diet) && !"vegan".equals(foodDiet)) dietProblems.add(Js.text(food.get("name")) + " ist nicht vegan.");
+            if ("vegetarian".equals(diet) && "omni".equals(foodDiet)) dietProblems.add(Js.text(food.get("name")) + " ist nicht vegetarisch.");
         }
         c.add("diet", "Ernährungsform wird eingehalten", "error", new ArrayList<>(dietProblems));
 
@@ -264,7 +239,7 @@ public final class Validators {
         for (JsonNode f : allFoods) {
             boolean hit = false;
             for (JsonNode a : items(f.get("allergens"))) if (excl.contains(a.asText())) hit = true;
-            if (hit) allergenProblems.add(js(f.get("name")) + " enthält einen ausgeschlossenen Inhaltsstoff.");
+            if (hit) allergenProblems.add(Js.text(f.get("name")) + " enthält einen ausgeschlossenen Inhaltsstoff.");
         }
         c.add("allergens", "Ausgeschlossene Lebensmittel kommen nicht vor", "error", new ArrayList<>(allergenProblems));
 
@@ -274,16 +249,16 @@ public final class Validators {
         for (int i = 0; i < days.size(); i++) {
             JsonNode day = days.get(i);
             JsonNode target = dayTargets.get(i);
-            double dayKcal = cmp(day.get("totals").get("kcal"));
-            double targetKcal = cmp(target.get("kcal"));
+            double dayKcal = Js.number(day.get("totals").get("kcal"));
+            double targetKcal = Js.number(target.get("kcal"));
             double deviation = dayKcal / targetKcal - 1;
             if (Math.abs(deviation) > 0.1) {
-                kcalProblems.add(js(day.get("date")) + ": " + js(day.get("totals").get("kcal")) + " statt " + js(target.get("kcal")) + " kcal ("
+                kcalProblems.add(Js.text(day.get("date")) + ": " + Js.text(day.get("totals").get("kcal")) + " statt " + Js.text(target.get("kcal")) + " kcal ("
                         + (deviation > 0 ? "+" : "") + Math.round(deviation * 100) + " %).");
             }
-            double protein = cmp(day.get("totals").get("protein"));
-            if (protein < cmp(target.get("protein")) * 0.8) {
-                proteinProblems.add(js(day.get("date")) + ": " + Math.round(protein) + " g statt " + js(target.get("protein")) + " g Eiweiß.");
+            double protein = Js.number(day.get("totals").get("protein"));
+            if (protein < Js.number(target.get("protein")) * 0.8) {
+                proteinProblems.add(Js.text(day.get("date")) + ": " + Math.round(protein) + " g statt " + Js.text(target.get("protein")) + " g Eiweiß.");
             }
         }
         c.add("kcal", "Kalorien je Tag höchstens 10 % neben dem Ziel", "warning", kcalProblems);

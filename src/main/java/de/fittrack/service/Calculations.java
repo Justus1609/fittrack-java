@@ -81,12 +81,7 @@ public final class Calculations {
 
     /** Zahl wie in JavaScript-Rechnungen (fehlend → NaN, null → 0, Text → Number(text)). */
     static double number(JsonNode v) {
-        if (v == null || v.isMissingNode()) return Double.NaN;
-        if (v.isNull()) return 0;
-        if (v.isNumber()) return v.doubleValue();
-        if (v.isBoolean()) return v.booleanValue() ? 1 : 0;
-        if (v.isTextual()) return Js.toNumber(v.textValue());
-        return Double.NaN;
+        return Js.number(v);
     }
 
     /**

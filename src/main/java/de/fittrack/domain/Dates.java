@@ -73,18 +73,6 @@ public final class Dates {
         return addDays(iso, -weekdayIndex(iso));
     }
 
-    public static String startOfMonth(String iso) {
-        return iso.substring(0, 7) + "-01";
-    }
-
-    public static int daysInMonth(String iso) {
-        return parse(iso).lengthOfMonth();
-    }
-
-    public static String addMonths(String iso, int months) {
-        return parse(startOfMonth(iso)).plusMonths(months).toString();
-    }
-
     /** Alle Tage von "from" bis einschließlich "to". */
     public static List<String> dateRange(String from, String to) {
         List<String> out = new ArrayList<>();

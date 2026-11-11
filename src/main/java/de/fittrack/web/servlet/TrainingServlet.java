@@ -1,7 +1,6 @@
 package de.fittrack.web.servlet;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
 import de.fittrack.domain.Constants;
@@ -66,7 +65,7 @@ public class TrainingServlet extends ApiServlet {
         });
         get("/training/sessions", r -> {
             String from = Validate.isoDate(r.q("from"), "Von");
-            String to = Validate.isoDate(r.q("to"), "Bis", false, from, null);
+            String to = Validate.date(r.q("to"), "Bis").notBefore(from).get();
             return Json.obj("sessions", Json.arr(PlanRepository.sessionsInRange(r.userId(), from, to)));
         });
         get("/training/workouts", r -> {
@@ -85,7 +84,7 @@ public class TrainingServlet extends ApiServlet {
         ObjectNode body = r.bodyObject();
         String goal = Validate.oneOf(body.get("goal"), "Ziel", Constants.TRAINING_GOALS);
         String level = Validate.oneOf(body.get("level"), "Niveau", Constants.LEVELS);
-        String startDate = Validate.isoDate(body.get("startDate"), "Start", false, Dates.addDays(Dates.todayIso(), -7), null);
+        String startDate = Validate.date(body.get("startDate"), "Start").notBefore(Dates.addDays(Dates.todayIso(), -7)).get();
         String eventDate = Validate.isoDateOpt(body.get("eventDate"), "Wettkampftag");
         Integer weeks = Validate.integerOpt(body.get("weeks"), "Dauer", 4, 30);
         List<Integer> days = new ArrayList<>();
@@ -119,7 +118,7 @@ public class TrainingServlet extends ApiServlet {
         String title = Validate.text(body.get("title"), "Titel", 100);
         String description = Validate.textOpt(body.get("description"), "Beschreibung", 1000);
         String startDate = Validate.isoDate(body.get("startDate"), "Start");
-        String endDate = Validate.isoDate(body.get("endDate"), "Ende", false, startDate, null);
+        String endDate = Validate.date(body.get("endDate"), "Ende").notBefore(startDate).get();
         String eventDate = Validate.isoDateOpt(body.get("eventDate"), "Wettkampftag");
         r.status(201);
         return Json.obj("plan", TrainingService.createManualPlan(r.userId(), title, description, startDate, endDate, eventDate));
@@ -155,13 +154,13 @@ public class TrainingServlet extends ApiServlet {
     /** Prüft die Felder einer Einheit; partial = nur vorhandene Felder (beim Ändern). */
     static ObjectNode parseSession(JsonNode body, boolean partial) {
         ObjectNode s = Json.obj();
-        String date = Validate.isoDate(body.get("date"), "Datum", partial, null, null);
+        String date = Validate.date(body.get("date"), "Datum").optional(partial).get();
         if (date != null) s.put("date", date);
         String sport = Validate.oneOf(body.get("sport"), "Sportart", Constants.SPORTS, partial);
         if (sport != null) s.put("sport", sport);
-        String title = Validate.text(body.get("title"), "Titel", 1, 100, partial);
+        String title = Validate.text(body.get("title"), "Titel").length(1, 100).optional(partial).get();
         if (title != null) s.put("title", title);
-        Double durationMin = Validate.number(body.get("durationMin"), "Dauer", 5, 600, true, partial);
+        Double durationMin = Validate.num(body.get("durationMin"), "Dauer").between(5, 600).integer().optional(partial).get();
         if (durationMin != null) s.set("durationMin", Json.num(durationMin));
         Double distanceKm = Validate.numberOpt(body.get("distanceKm"), "Distanz", 0, 400);
         JsonNode rawDistance = body.get("distanceKm");
@@ -183,9 +182,9 @@ public class TrainingServlet extends ApiServlet {
             ObjectNode actual = Json.obj();
             JsonNode a = body.get("actual");
             if (Json.truthy(a)) {
-                actual.set("durationMin", Json.node(Validate.number(a.get("durationMin"), "Tatsächliche Dauer", 1, 600, true, true)));
+                actual.set("durationMin", Json.node(Validate.num(a.get("durationMin"), "Tatsächliche Dauer").between(1, 600).integer().optional().get()));
                 actual.set("distanceKm", Json.node(Validate.numberOpt(a.get("distanceKm"), "Tatsächliche Distanz", 0, 400)));
-                actual.set("feeling", Json.node(Validate.number(a.get("feeling"), "Gefühl", 1, 5, true, true)));
+                actual.set("feeling", Json.node(Validate.num(a.get("feeling"), "Gefühl").between(1, 5).integer().optional().get()));
                 actual.set("notes", Json.node(Validate.textOpt(a.get("notes"), "Notiz", 500)));
             }
             session = TrainingService.setSessionStatus(r.userId(), id, status, actual);
@@ -202,7 +201,7 @@ public class TrainingServlet extends ApiServlet {
         if (intensityValue == null || intensityValue.isNull()) intensityValue = TextNode.valueOf("mittel");
         String sport;
         ObjectNode workout = Json.obj(
-                "date", Validate.isoDate(body.get("date"), "Datum", false, null, Dates.todayIso()),
+                "date", Validate.date(body.get("date"), "Datum").notAfter(Dates.todayIso()).get(),
                 "sport", sport = Validate.oneOf(body.get("sport"), "Sportart", Constants.SPORTS),
                 "source", "manual",
                 "title", Validate.textOpt(body.get("title"), "Titel", 100),
@@ -215,10 +214,5 @@ public class TrainingServlet extends ApiServlet {
         Long id = WorkoutRepository.createWorkout(r.userId(), workout);
         r.status(201);
         return Json.obj("id", id);
-    }
-
-    /** Für Tests: die Tage als JSON-Liste. */
-    static ArrayNode days(List<Integer> days) {
-        return Json.arr(days);
     }
 }

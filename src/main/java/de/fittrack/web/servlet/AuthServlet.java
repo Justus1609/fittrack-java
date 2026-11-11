@@ -60,7 +60,7 @@ public class AuthServlet extends ApiServlet {
     private JsonNode login(ApiRequest r) {
         ObjectNode body = r.bodyObject();
         String email = Validate.text(body.get("email"), "E-Mail", 254).toLowerCase(Locale.ROOT);
-        String password = Validate.text(body.get("password"), "Passwort", 1, 200, false);
+        String password = Validate.text(body.get("password"), "Passwort").length(1, 200).get();
 
         User user = UserRepository.findByEmail(email);
         // Auch bei unbekannter E-Mail wird ein Hash geprüft → gleiche Antwortzeit, keine Rückschlüsse

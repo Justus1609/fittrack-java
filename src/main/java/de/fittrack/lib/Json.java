@@ -136,12 +136,6 @@ public final class Json {
         }
     }
 
-    /** Tiefe Kopie (wie structuredClone). */
-    @SuppressWarnings("unchecked")
-    public static <T extends JsonNode> T copy(T node) {
-        return node == null ? null : (T) node.deepCopy();
-    }
-
     // ------------------------------------------------------------------ Lesehilfen (wie optional chaining in JS)
 
     public static boolean isEmpty(JsonNode v) {

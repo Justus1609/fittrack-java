@@ -53,7 +53,7 @@ public class AiServlet extends ApiServlet {
         for (int i = 0; i < list.size(); i++) {
             JsonNode m = list.get(i);
             String role = Validate.oneOf(m == null ? null : m.get("role"), "Rolle", List.of("user", "assistant"));
-            String content = Validate.text(m.get("content"), "Nachricht " + (i + 1), 1, role.equals("user") ? 2000 : 6000, false);
+            String content = Validate.text(m.get("content"), "Nachricht " + (i + 1)).length(1, role.equals("user") ? 2000 : 6000).get();
             messages.add(new ChatService.ChatMessage(role, content));
         }
         while (!messages.isEmpty() && !messages.get(0).role().equals("user")) messages.remove(0);

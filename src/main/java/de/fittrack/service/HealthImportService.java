@@ -94,7 +94,7 @@ public final class HealthImportService {
                 }
                 long minutes = Math.round(duration.doubleValue());
                 String start = text(workout, "start");
-                String keySource = (workout.has("start") && !workout.get("start").isNull() ? jsText(workout.get("start")) : date)
+                String keySource = (workout.has("start") && !workout.get("start").isNull() ? Js.text(workout.get("start")) : date)
                         + "|" + sport + "|" + minutes;
                 String importKey = Crypto.sha256Hex(keySource).substring(0, 32);
                 JsonNode distance = workout.get("distanceKm");
@@ -138,11 +138,5 @@ public final class HealthImportService {
                 "metrics", Json.obj("inserted", m[0], "updated", m[1], "skipped", m[2], "invalid", m[3]),
                 "workouts", Json.obj("inserted", w[0], "duplicates", w[1], "invalid", w[2]),
                 "sessionsCompleted", sessionsCompleted[0]);
-    }
-
-    /** `${value}` wie in JavaScript. */
-    private static String jsText(JsonNode v) {
-        if (v.isNumber()) return Js.numberToString(v.doubleValue());
-        return v.asText();
     }
 }
