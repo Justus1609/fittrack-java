@@ -17,6 +17,11 @@
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
     <maven.build.timestamp.format>yyyy-MM-dd'T'HH:mm:ss'Z'</maven.build.timestamp.format>
+    <!-- Reproduzierbarer Build (Verbesserung 36): feste Zeitstempel in der WAR; bei jedem Release anheben -->
+    <project.build.outputTimestamp>2026-11-11T00:00:00Z</project.build.outputTimestamp>
+    <!-- Für -Pdev (Cargo): vorhandene Tomcat-Installation und Port -->
+    <tomcat.home>${user.home}/Server/apache-tomcat-9.0.123</tomcat.home>
+    <dev.port>8090</dev.port>
 
     <servlet-api.version>4.0.1</servlet-api.version>
     <sqlite-jdbc.version>3.54.1.0</sqlite-jdbc.version>
@@ -113,6 +118,55 @@
       </resource>
     </resources>
     <plugins>
+      <!-- Mindestversionen von JDK und Maven prüfen, bevor etwas gebaut wird (Verbesserung 36) -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-enforcer-plugin</artifactId>
+        <version>3.7.0</version>
+        <executions>
+          <execution>
+            <id>versionen-pruefen</id>
+            <goals><goal>enforce</goal></goals>
+            <configuration>
+              <rules>
+                <requireJavaVersion>
+                  <version>[17,)</version>
+                  <message>FitTrack braucht ein JDK ab Version 17.</message>
+                </requireJavaVersion>
+                <requireMavenVersion>
+                  <version>[3.9,)</version>
+                </requireMavenVersion>
+              </rules>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <!-- Git-Commit und Commit-Zeit für build.properties (/api/health, Admin-Systemstatus; Verbesserung 10) -->
+      <plugin>
+        <groupId>io.github.git-commit-id</groupId>
+        <artifactId>git-commit-id-maven-plugin</artifactId>
+        <version>10.0.1</version>
+        <executions>
+          <execution>
+            <id>git-info</id>
+            <goals><goal>revision</goal></goals>
+            <phase>initialize</phase>
+          </execution>
+        </executions>
+        <configuration>
+          <failOnNoGitDirectory>false</failOnNoGitDirectory>
+          <failOnUnableToExtractRepoInfo>false</failOnUnableToExtractRepoInfo>
+          <generateGitPropertiesFile>false</generateGitPropertiesFile>
+          <abbrevLength>8</abbrevLength>
+          <dateFormat>yyyy-MM-dd'T'HH:mm:ssXXX</dateFormat>
+          <dateFormatTimeZone>UTC</dateFormatTimeZone>
+          <includeOnlyProperties>
+            <includeOnlyProperty>^git.commit.id.abbrev$</includeOnlyProperty>
+            <includeOnlyProperty>^git.commit.time$</includeOnlyProperty>
+            <includeOnlyProperty>^git.dirty$</includeOnlyProperty>
+          </includeOnlyProperties>
+        </configuration>
+      </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-compiler-plugin</artifactId>
@@ -133,6 +187,8 @@
           <reuseForks>false</reuseForks>
           <forkCount>1</forkCount>
           <trimStackTrace>true</trimStackTrace>
+          <!-- @{argLine}: Platz für den JaCoCo-Agenten; native Zugriffe von sqlite-jdbc ohne Warnung -->
+          <argLine>@{argLine} --enable-native-access=ALL-UNNAMED</argLine>
           <systemPropertyVariables>
             <java.util.logging.config.file>${project.basedir}/src/test/resources/logging.properties</java.util.logging.config.file>
           </systemPropertyVariables>
@@ -142,6 +198,23 @@
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-war-plugin</artifactId>
         <version>3.5.1</version>
+      </plugin>
+      <!-- Testabdeckung (Verbesserung 36): Bericht nach ./mvnw verify in target/site/jacoco/index.html -->
+      <plugin>
+        <groupId>org.jacoco</groupId>
+        <artifactId>jacoco-maven-plugin</artifactId>
+        <version>0.8.16</version>
+        <executions>
+          <execution>
+            <id>agent</id>
+            <goals><goal>prepare-agent</goal></goals>
+          </execution>
+          <execution>
+            <id>report</id>
+            <phase>verify</phase>
+            <goals><goal>report</goal></goals>
+          </execution>
+        </executions>
       </plugin>
       <!-- Kommandozeilen-Werkzeuge: ./mvnw -q compile exec:java -Dexec.mainClass=de.fittrack.cli.MakeAdmin -Dexec.args="mail" -->
       <plugin>
@@ -154,4 +227,136 @@
       </plugin>
     </plugins>
   </build>
+  <!--
+    Optionale Profile (Verbesserungen 11 und 36):
+      ./mvnw -Pdev package cargo:run   startet die WAR in einem eigenen Tomcat 9 (Kopie der Konfiguration
+                                       unter target/cargo, Port ${dev.port}); die Installation unter
+                                       ${tomcat.home} bleibt unverändert. Ideal für IntelliJ Community.
+      ./mvnw -Pfrontend package        baut vorher das Frontend (installiert Node.js lokal nach target/)
+      ./mvnw -Pspotbugs verify         statische Analyse mit SpotBugs (Bericht, bricht nicht ab)
+      ./mvnw -Panalyze verify          unbenutzte bzw. nicht deklarierte Abhängigkeiten anzeigen
+  -->
+  <profiles>
+    <profile>
+      <id>dev</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.codehaus.cargo</groupId>
+            <artifactId>cargo-maven3-plugin</artifactId>
+            <version>1.10.30</version>
+            <configuration>
+              <container>
+                <containerId>tomcat9x</containerId>
+                <type>installed</type>
+                <home>${tomcat.home}</home>
+              </container>
+              <configuration>
+                <type>standalone</type>
+                <home>${project.build.directory}/cargo/tomcat</home>
+                <properties>
+                  <cargo.servlet.port>${dev.port}</cargo.servlet.port>
+                  <cargo.rmi.port>8205</cargo.rmi.port>
+                  <cargo.tomcat.ajp.port>8209</cargo.tomcat.ajp.port>
+                </properties>
+              </configuration>
+              <deployables>
+                <deployable>
+                  <groupId>${project.groupId}</groupId>
+                  <artifactId>${project.artifactId}</artifactId>
+                  <type>war</type>
+                  <properties>
+                    <context>/fittrack-java</context>
+                  </properties>
+                </deployable>
+              </deployables>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+    <profile>
+      <id>frontend</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>com.github.eirslett</groupId>
+            <artifactId>frontend-maven-plugin</artifactId>
+            <version>2.0.2</version>
+            <configuration>
+              <workingDirectory>frontend</workingDirectory>
+              <installDirectory>${project.build.directory}/node</installDirectory>
+              <nodeVersion>v24.13.0</nodeVersion>
+            </configuration>
+            <executions>
+              <execution>
+                <id>node-installieren</id>
+                <goals><goal>install-node-and-npm</goal></goals>
+                <phase>generate-resources</phase>
+              </execution>
+              <execution>
+                <id>npm-ci</id>
+                <goals><goal>npm</goal></goals>
+                <phase>generate-resources</phase>
+                <configuration><arguments>ci</arguments></configuration>
+              </execution>
+              <execution>
+                <id>frontend-bauen</id>
+                <goals><goal>npm</goal></goals>
+                <phase>generate-resources</phase>
+                <configuration><arguments>run build</arguments></configuration>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+    <profile>
+      <id>spotbugs</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>com.github.spotbugs</groupId>
+            <artifactId>spotbugs-maven-plugin</artifactId>
+            <version>4.10.5.0</version>
+            <configuration>
+              <effort>Max</effort>
+              <threshold>Medium</threshold>
+              <failOnError>false</failOnError>
+              <xmlOutput>true</xmlOutput>
+            </configuration>
+            <executions>
+              <execution>
+                <phase>verify</phase>
+                <goals><goal>check</goal></goals>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+    <profile>
+      <id>analyze</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-dependency-plugin</artifactId>
+            <version>3.11.0</version>
+            <executions>
+              <execution>
+                <id>abhaengigkeiten-pruefen</id>
+                <phase>verify</phase>
+                <goals><goal>analyze-only</goal></goals>
+                <configuration>
+                  <failOnWarning>false</failOnWarning>
+                  <ignoreNonCompile>true</ignoreNonCompile>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>
