@@ -89,13 +89,22 @@ public final class TrainingService {
      * einmal mit den Prüfmeldungen korrigieren lassen → sonst sichtbar auf die Vorlage zurückfallen.
      */
     public static ObjectNode generatePlan(long userId, GenerateInput input, Consumer<ObjectNode> onProgress, StreamSignal signal) throws Exception {
+        return generatePlan(userId, input, onProgress, signal, false);
+    }
+
+    /**
+     * @param templateOnly nur der Vorlagen-Generator, ohne Tageslimit und ohne Verbrauchseintrag
+     *                     (für Beispieldaten, die keine API-Kosten verursachen sollen)
+     */
+    public static ObjectNode generatePlan(long userId, GenerateInput input, Consumer<ObjectNode> onProgress, StreamSignal signal,
+                                          boolean templateOnly) throws Exception {
         PlanRange range = resolvePlanRange(input.goal(), input.startDate(), input.eventDate(), input.weeks());
         User user = UserRepository.findById(userId);
-        AiAccess.checkDailyLimit(userId);
+        if (!templateOnly) AiAccess.checkDailyLimit(userId);
 
         PlanProvider.TrainingInput params = new PlanProvider.TrainingInput(input.goal(), input.level(), input.startDate(),
                 range.eventDate(), range.weeks(), input.days(), range.planStart());
-        PlanProvider provider = AiProviders.providerFor(user);
+        PlanProvider provider = templateOnly ? TemplateProvider.INSTANCE : AiProviders.providerFor(user);
         ObjectNode raw = null;
         ObjectNode validation = null;
         String fallbackReason = null;
@@ -143,7 +152,7 @@ public final class TrainingService {
         if (raw == null) {
             raw = TemplateProvider.INSTANCE.generateTrainingPlan(params, options);
             validation = Validators.validateTrainingPlan(raw, range.weeks(), input.days());
-            AiAccess.recordUsage(userId, "training_plan", null, null);
+            if (!templateOnly) AiAccess.recordUsage(userId, "training_plan", null, null);
         }
         if (!validation.get("valid").asBoolean()) {
             throw new HttpError(422, "Der generierte Plan hat die Sicherheitsprüfung nicht bestanden.", validation.get("checks"));

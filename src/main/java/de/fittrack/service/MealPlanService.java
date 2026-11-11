@@ -132,8 +132,14 @@ public final class MealPlanService {
      */
     public static ObjectNode generateMealPlanForUser(long userId, String startDate, String diet, int mealsPerDay, List<String> exclude,
                                                      Consumer<ObjectNode> onProgress, StreamSignal signal) throws Exception {
+        return generateMealPlanForUser(userId, startDate, diet, mealsPerDay, exclude, onProgress, signal, false);
+    }
+
+    /** @param templateOnly nur Vorlagen, ohne Tageslimit und Verbrauchseintrag (Beispieldaten) */
+    public static ObjectNode generateMealPlanForUser(long userId, String startDate, String diet, int mealsPerDay, List<String> exclude,
+                                                     Consumer<ObjectNode> onProgress, StreamSignal signal, boolean templateOnly) throws Exception {
         User user = UserRepository.findById(userId);
-        AiAccess.checkDailyLimit(userId);
+        if (!templateOnly) AiAccess.checkDailyLimit(userId);
         UserContext ctx = UserContext.of(userId, startDate);
         List<String> dates = Dates.dateRange(startDate, Dates.addDays(startDate, 6));
 
@@ -159,7 +165,7 @@ public final class MealPlanService {
         List<ObjectNode> inputDays = new ArrayList<>();
         for (ObjectNode d : dayTargets) inputDays.add(Analytics.pick(d, "date", "kcal", "protein"));
         PlanProvider.MealInput input = new PlanProvider.MealInput(inputDays, diet, mealsPerDay, exclude);
-        PlanProvider provider = AiProviders.providerFor(user);
+        PlanProvider provider = templateOnly ? TemplateProvider.INSTANCE : AiProviders.providerFor(user);
         ObjectNode plan = null;
         ObjectNode validation = null;
         String fallbackReason = null;
@@ -215,7 +221,7 @@ public final class MealPlanService {
             }
             plan = enrich(userId, raw);
             validation = Validators.validateMealPlan(plan, dayTargets, diet, exclude);
-            AiAccess.recordUsage(userId, "meal_plan", null, null);
+            if (!templateOnly) AiAccess.recordUsage(userId, "meal_plan", null, null);
         }
         if (!validation.get("valid").asBoolean()) {
             throw new HttpError(422, "Der generierte Essensplan hat die Prüfung nicht bestanden.", validation.get("checks"));
