@@ -14,7 +14,8 @@ import java.io.IOException;
 
 /**
  * Ab hier nur mit Anmeldung (requireAuth im Original).
- * Frei zugänglich sind nur /api/auth/* (Registrierung, Login, …) und die Statusabfrage GET /api/health.
+ * Frei zugänglich sind nur /api/auth/* (Registrierung, Login, …), die Statusabfrage GET /api/health
+ * und das Kalender-Abo /api/calendar/* (dort ist das geheime Token in der Adresse die Anmeldung).
  */
 @WebFilter(filterName = "AuthFilter", urlPatterns = "/api/*")
 public class AuthFilter extends HttpFilter {
@@ -24,7 +25,7 @@ public class AuthFilter extends HttpFilter {
     @Override
     protected void doFilter(HttpServletRequest req, HttpServletResponse res, FilterChain chain) throws IOException, ServletException {
         String path = ApiServlet.apiPath(req);
-        boolean open = path.equals("/auth") || path.startsWith("/auth/") || path.equals("/health");
+        boolean open = path.equals("/auth") || path.startsWith("/auth/") || path.equals("/health") || path.startsWith("/calendar/");
         if (!open && ApiRequest.userIdOf(req) == null) throw HttpError.unauthorized();
         chain.doFilter(req, res);
     }

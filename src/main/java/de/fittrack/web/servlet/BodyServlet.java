@@ -14,6 +14,7 @@ import de.fittrack.repository.MetricRepository;
 import de.fittrack.service.Analytics;
 import de.fittrack.service.DashboardService;
 import de.fittrack.service.HealthImportService;
+import de.fittrack.service.UserContext;
 import de.fittrack.web.support.ApiRequest;
 import de.fittrack.web.support.ApiServlet;
 
@@ -44,6 +45,22 @@ public class BodyServlet extends ApiServlet {
             return Json.obj("today", Analytics.computeEnergy(r.userId(), date), "history", Analytics.energyHistory(r.userId(), date, days));
         });
         get("/analytics/fitness-age", r -> Analytics.computeFitnessAge(r.userId(), dateParam(r)));
+        // Erweiterungen F6–F8
+        get("/analytics/zones", r -> Analytics.heartRateZones(r.userId(), dateParam(r)));
+        get("/analytics/load", r -> {
+            int days = Validate.integer(defaultTo(r.q("days"), 42), "Zeitraum", 7, 180);
+            return Analytics.trainingLoadTrend(r.userId(), dateParam(r), days);
+        });
+        get("/analytics/insights", r -> Analytics.insights(r.userId(), dateParam(r)));
+        get("/analytics/weight-forecast", r -> {
+            String date = dateParam(r);
+            return Analytics.weightForecast(r.userId(), date, UserContext.of(r.userId(), date));
+        });
+        get("/analytics/race-prediction", r -> {
+            String goal = Validate.oneOf(r.q("goal"), "Ziel", Constants.TRAINING_GOALS);
+            ObjectNode prediction = Analytics.racePrediction(r.userId(), dateParam(r), goal);
+            return prediction != null ? prediction : Json.obj("available", false, "text", "Für dieses Ziel gibt es keine Zeitprognose.");
+        });
         get("/dashboard", r -> DashboardService.dashboardData(r.userId(), dateParam(r)));
     }
 
@@ -81,11 +98,15 @@ public class BodyServlet extends ApiServlet {
         return Json.obj("ok", true);
     }
 
-    /** Nimmt bereits im Browser zusammengefasste Apple-Health-Daten entgegen (in Paketen). */
+    /**
+     * Nimmt bereits im Browser zusammengefasste Daten entgegen (in Paketen): Apple-Health-Export
+     * oder GPX-Dateien von Sportuhren (F16, source = "gpx").
+     */
     private JsonNode importHealth(ApiRequest r) {
         ObjectNode body = r.bodyObject();
         ArrayNode metrics = Validate.array(body.get("metrics"), "Messwerte", 5000, true);
         ArrayNode workouts = Validate.array(body.get("workouts"), "Trainings", 2000, true);
-        return Json.obj("result", HealthImportService.importHealthData(r.userId(), metrics, workouts));
+        String source = Validate.oneOf(body.get("source"), "Quelle", HealthImportService.SOURCES, true);
+        return Json.obj("result", HealthImportService.importHealthData(r.userId(), metrics, workouts, source != null ? source : "apple_health"));
     }
 }

@@ -86,13 +86,14 @@ public final class Analytics {
         return out;
     }
 
-    /** Verlauf des Energielevels (Morgenwert) für die letzten Tage. */
+    /**
+     * Verlauf des Energielevels (Morgenwert) für die letzten Tage. Berechnet mit {@link #energySeries}
+     * in einem Rutsch (drei Abfragen statt rund acht pro Tag), Ergebnis wie computeEnergy Tag für Tag.
+     */
     public static ArrayNode energyHistory(long userId, String date, int days) {
         ArrayNode out = Json.arr();
-        for (int i = days - 1; i >= 0; i -= 1) {
-            String d = Dates.addDays(date, -i);
-            ObjectNode e = computeEnergy(userId, d);
-            out.add(Json.obj("date", d, "value", e.get("current"), "morning", e.get("morning")));
+        for (ObjectNode e : energySeries(userId, Dates.addDays(date, -(days - 1)), date)) {
+            out.add(Json.obj("date", e.get("date"), "value", e.get("current"), "morning", e.get("morning")));
         }
         return out;
     }
@@ -405,6 +406,50 @@ public final class Analytics {
                 "coverage", Json.obj("sleepDays", sleepDays, "foodDays", foodKcal.size(), "trainingDays", recent + before),
                 "insights", insights,
                 "hint", insights.isEmpty() ? "Noch zu wenige Daten für Zusammenhänge. Ab etwa zwei Wochen mit Schlaf, Puls und Trainings findet FitTrack erste Muster." : null);
+    }
+
+    /**
+     * Wettkampf-Prognose (Riegel 1981: T2 = T1 × (D2/D1)^1,06) aus den Läufen der letzten 90 Tage.
+     * Genommen wird die beste Prognose aus Läufen ab 3 km (kürzere Läufe sagen über lange Strecken wenig aus).
+     * Liefert null für Ziele ohne feste Laufdistanz (Triathlon, Fitness, Kraft).
+     */
+    public static ObjectNode racePrediction(long userId, String date, String goalType) {
+        JsonNode goal = Constants.TRAINING_GOALS.get(goalType);
+        if (goal == null || !goal.has("raceKm")) return null;
+        double raceKm = goal.get("raceKm").asDouble();
+        ObjectNode best = null;
+        double bestMin = Double.MAX_VALUE;
+        for (ObjectNode w : WorkoutRepository.listWorkouts(userId, Dates.addDays(date, -89), date)) {
+            if (!"run".equals(Json.str(w, "sport"))) continue;
+            double km = Calculations.number(w.get("distanceKm"));
+            double min = Calculations.number(w.get("durationMin"));
+            if (!(km >= 3) || !(min > 0) || min / km < 2.5 || min / km > 12) continue; // unplausible Pace (z. B. Tippfehler) ignorieren
+            double predicted = Calculations.riegelMinutes(min, km, raceKm);
+            if (predicted < bestMin) {
+                bestMin = predicted;
+                best = w;
+            }
+        }
+        if (best == null) {
+            return Json.obj("available", false, "raceKm", raceKm,
+                    "text", "Für eine Zielzeit-Prognose braucht FitTrack einen Lauf ab 3 km mit Dauer und Distanz aus den letzten 90 Tagen.");
+        }
+        double km = best.get("distanceKm").asDouble();
+        double min = best.get("durationMin").asDouble();
+        double paceRace = bestMin / raceKm;
+        boolean farExtrapolated = raceKm / km > 4;
+        return Json.obj(
+                "available", true,
+                "raceKm", raceKm,
+                "predictedMin", Math.round(bestMin * 10) / 10.0,
+                "formatted", Calculations.formatDuration(bestMin),
+                "pace", Calculations.formatDuration(paceRace).replace(" min", "") + " min/km",
+                "basedOn", Json.obj("date", best.get("date"), "distanceKm", km, "durationMin", min, "title", best.get("title"),
+                        "pace", Calculations.formatDuration(min / km).replace(" min", "") + " min/km"),
+                "uncertain", farExtrapolated,
+                "text", "Prognose " + goal.get("label").asText() + ": " + Calculations.formatDuration(bestMin) + " – aus deinem Lauf über "
+                        + Js.formatDe(km, 1) + " km am " + de(best.get("date").asText()) + " (Riegel-Formel)."
+                        + (farExtrapolated ? " Die Strecke ist deutlich länger als dein Bezugslauf, die Prognose ist daher grob." : ""));
     }
 
     /** Zielgewicht-Prognose aus dem Trend der letzten 28 Tage (lineare Regression). */

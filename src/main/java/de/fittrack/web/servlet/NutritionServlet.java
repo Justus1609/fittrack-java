@@ -3,6 +3,12 @@ package de.fittrack.web.servlet;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.IntNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import de.fittrack.config.AppConfig;
+import de.fittrack.repository.User;
+import de.fittrack.service.FoodTextParser;
+import de.fittrack.service.ai.ClaudeProvider;
+import de.fittrack.service.ai.PlanProvider;
+import de.fittrack.service.food.OpenFoodFactsProvider;
 import de.fittrack.domain.Constants;
 import de.fittrack.domain.Dates;
 import de.fittrack.lib.HttpError;
@@ -45,6 +51,20 @@ public class NutritionServlet extends ApiServlet {
             if (!NutritionRepository.deleteCustomFood(r.userId(), r.idParam("id"))) throw HttpError.notFound("Lebensmittel nicht gefunden.");
             return Json.obj("ok", true);
         });
+        // Barcode (F1): Open Food Facts, mit Zwischenspeicher in food_cache
+        get("/nutrition/foods/barcode/:code", r -> {
+            String code = r.param("code");
+            if (!OpenFoodFactsProvider.validBarcode(code)) throw HttpError.badRequest("Ein Barcode hat 8 bis 14 Ziffern.");
+            JsonNode food = FoodService.getByBarcode(r.userId(), code);
+            if (food == null) throw HttpError.notFound("Zu diesem Barcode kennt Open Food Facts kein Produkt mit Nährwerten.");
+            return Json.obj("food", food);
+        });
+        // Zuletzt verwendet (F13): häufigste Lebensmittel der letzten 30 Tage
+        get("/nutrition/foods/recent", r -> {
+            int days = Validate.integer(BodyServlet.defaultTo(r.q("days"), 30), "Zeitraum", 7, 90);
+            int limit = Validate.integer(BodyServlet.defaultTo(r.q("limit"), 8), "Anzahl", 1, 20);
+            return Json.obj("foods", Json.arr(FoodService.recentFoods(r.userId(), days, limit)));
+        });
         get("/nutrition/foods/:ref", r -> {
             JsonNode food = FoodService.getFood(r.userId(), Validate.text(Validate.of(r.param("ref")), "Lebensmittel", 100));
             if (food == null) throw HttpError.notFound("Lebensmittel nicht gefunden.");
@@ -62,6 +82,8 @@ public class NutritionServlet extends ApiServlet {
             return Json.obj("ok", true);
         });
         post("/nutrition/log/copy", this::copyLog);
+        // Freitext (F2): nur Vorschau, gespeichert wird erst nach Bestätigung über POST /nutrition/log
+        post("/nutrition/parse", this::parseText);
 
         // ---------------------------------------------------------- Essenspläne
         get("/nutrition/meal-plans", r -> {
@@ -78,6 +100,9 @@ public class NutritionServlet extends ApiServlet {
             return Json.obj("plan", plan);
         });
         post("/nutrition/meal-plans/generate", this::generateMealPlan);
+        // Einkaufsliste (F3)
+        get("/nutrition/meal-plans/:id/shopping-list", r -> MealPlanService.shoppingList(r.userId(), r.idParam("id"),
+                Validate.isoDateOpt(r.q("from"), "Von"), Validate.isoDateOpt(r.q("to"), "Bis")));
         post("/nutrition/meal-plans/:id/apply", r -> {
             ObjectNode body = r.bodyObject();
             long id = r.idParam("id");
@@ -184,6 +209,39 @@ public class NutritionServlet extends ApiServlet {
         List<Long> ids = NutritionRepository.addLogEntries(r.userId(), copies);
         r.status(201);
         return Json.obj("added", ids.size());
+    }
+
+    /**
+     * Freitext → Vorschau der Einträge. Mit KI-Freigabe und API-Key ordnet Claude zu (Structured Output,
+     * foodId als Enum der Lebensmitteldatenbank), sonst ein Stichwort-Abgleich. Nährwerte rechnet immer der Server.
+     */
+    private JsonNode parseText(ApiRequest r) {
+        ObjectNode body = r.bodyObject();
+        String text = Validate.text(body.get("text"), "Beschreibung").length(2, FoodTextParser.MAX_TEXT).get();
+        User user = UserRepository.findById(r.userId());
+        List<String> unmatched = new ArrayList<>();
+        List<FoodTextParser.Match> matches = new ArrayList<>();
+        String source = "keywords";
+        String notice = null;
+        if (AiAccess.hasAiAccess(user) && AppConfig.get().ai.configured && AiAccess.remainingTokens(user) >= 4000) {
+            PlanProvider.Options options = new PlanProvider.Options();
+            options.maxTokens = Math.min(4000, AiAccess.remainingTokens(user));
+            options.onUsage = (usage, model) -> AiAccess.recordUsage(user.id(), "food_parse", usage, model);
+            try {
+                ObjectNode result = ClaudeProvider.parseFoodText(text, FoodTextParser.catalogForAi(), options);
+                for (JsonNode it : Json.arrOrEmpty(result, "items")) {
+                    double grams = Js.number(it.get("grams"));
+                    if (!Double.isFinite(grams) || grams <= 0) continue;
+                    matches.add(new FoodTextParser.Match(Json.str(it, "text"), Json.str(it, "foodId"), Math.min(3000, Math.max(1, Math.round(grams)))));
+                }
+                for (JsonNode u : Json.arrOrEmpty(result, "unmatched")) unmatched.add(u.asText());
+                source = "ai";
+            } catch (RuntimeException e) {
+                notice = ClaudeProvider.describeAiError(e) + " Die Zuordnung kommt deshalb aus dem Stichwort-Abgleich.";
+            }
+        }
+        if (!source.equals("ai")) matches = FoodTextParser.parseWithoutAi(text, unmatched);
+        return Json.obj("source", source, "items", FoodTextParser.enrich(r.userId(), matches), "unmatched", Json.arr(unmatched), "notice", notice);
     }
 
     private JsonNode generateMealPlan(ApiRequest r) throws Exception {

@@ -155,8 +155,57 @@ public final class DemoChat {
     private static final Pattern CHUNK = Pattern.compile(
             "[^\\s\\u000B\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]+[\\s\\u000B\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]*");
 
+    private static final Pattern WEIGHT = Pattern.compile("(\\d{2,3}(?:[.,]\\d)?)\\s*(?:kg|kilo)");
+
+    /**
+     * Vorschläge im Demo-Modus (F11): „Kann ich den langen Lauf verschieben?“, „Ich bin krank, Training ausfallen lassen“,
+     * „Ich wiege heute 81,5 kg“. Liefert den Antworttext oder null, wenn die Frage keine Änderung meint.
+     */
+    static String proposalAnswer(long userId, String today, String question, Consumer<ObjectNode> onEvent) {
+        String q = normalize(question);
+        boolean move = q.contains("verschieb") || q.contains("tauschen") || q.contains("spater");
+        boolean skip = q.contains("auslass") || q.contains("ausfall") || q.contains("absag") || q.contains("krank") || q.contains("streich");
+        Matcher weight = WEIGHT.matcher(q);
+        if (weight.find() && (q.contains("wiege") || q.contains("gewicht") || q.contains("eintrag"))) {
+            ObjectNode card = CoachActions.validate(userId, Json.obj("action", "log_metric", "metric", "weight",
+                    "value", Js.toNumber(weight.group(1).replace(',', '.')), "reason", "Gewicht aus deiner Nachricht"), today);
+            onEvent.accept(Json.obj("type", "proposal", "proposal", card));
+            return "Soll ich das eintragen? Bestätige den Vorschlag unten, dann landet der Wert unter **Körperdaten**.";
+        }
+        if (!move && !skip) return null;
+        ObjectNode next = null;
+        for (ObjectNode s : de.fittrack.repository.PlanRepository.sessionsInRange(userId, today, Dates.addDays(today, 7))) {
+            if (!"planned".equals(Json.str(s, "status"))) continue;
+            // „langer Lauf“ o. Ä. in der Frage: passende Einheit bevorzugen
+            if (next == null) next = s;
+            if (q.contains("lang") && Json.truthy(s.get("key")) && !Json.truthy(next.get("key"))) next = s;
+        }
+        if (next == null) return "In den nächsten sieben Tagen ist keine offene Einheit geplant – da gibt es nichts zu verschieben.";
+        String card;
+        if (skip) {
+            ObjectNode c = CoachActions.validate(userId, Json.obj("action", "skip_session", "sessionId", next.get("id"),
+                    "reason", "Erholung geht vor, wenn du dich nicht fit fühlst."), today);
+            onEvent.accept(Json.obj("type", "proposal", "proposal", c));
+            card = c.get("title").asText();
+            return "Wenn du dich nicht fit fühlst, ist Pausieren richtig. Mein Vorschlag: " + card + ". Fehlen mehrere Tage, kannst du den Plan unter **Training** an den aktuellen Stand anpassen lassen.";
+        }
+        String target = Dates.addDays(Json.str(next, "date"), 1);
+        if (target.compareTo(today) < 0) target = today;
+        ObjectNode c = CoachActions.validate(userId, Json.obj("action", "move_session", "sessionId", next.get("id"), "date", target,
+                "reason", "Ein Tag später, damit du erholt in die Einheit gehst."), today);
+        onEvent.accept(Json.obj("type", "proposal", "proposal", c));
+        return "Klar. Mein Vorschlag: " + c.get("title").asText() + ". Achte darauf, dass danach nicht zwei harte Tage aufeinander folgen.";
+    }
+
     public static void runDemoChat(long userId, String today, String question, Consumer<ObjectNode> onEvent, StreamSignal signal) {
-        String text = answerFor(detectTopic(question), userId, today, status -> onEvent.accept(Json.obj("type", "status", "text", status)));
+        String proposal;
+        try {
+            proposal = proposalAnswer(userId, today, question, onEvent);
+        } catch (RuntimeException e) {
+            proposal = "Den Vorschlag konnte ich nicht vorbereiten: " + e.getMessage();
+        }
+        String text = proposal != null ? proposal
+                : answerFor(detectTopic(question), userId, today, status -> onEvent.accept(Json.obj("type", "status", "text", status)));
         int delayMs = AppConfig.get().mockAiDelayMs > 0 ? 18 : 0;
         // Wortweise ausgeben, damit sich der Demo-Chat wie die echte KI anfühlt
         Matcher m = CHUNK.matcher(text);

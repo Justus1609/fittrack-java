@@ -47,7 +47,14 @@ public final class AppConfig {
     public final int mockAiDelayMs;
     public final Ai ai;
     public final Food food;
+    /** Log-Level für de.fittrack (LOG_LEVEL: SEVERE, WARNING, INFO, FINE, …; Standard INFO). */
+    public final java.util.logging.Level logLevel;
+    /** Hinweise zu ungültigen Einstellungen (beim Start geloggt und im Admin-Bereich angezeigt). */
+    public final java.util.List<String> warnings;
     private final byte[] masterKey;
+
+    /** Erlaubte Werte für AI_EFFORT. */
+    public static final java.util.List<String> EFFORTS = java.util.List.of("low", "medium", "high", "xhigh", "max");
 
     /** KI-Einstellungen. Der Key selbst wird nur an das SDK übergeben, nie ausgegeben. */
     public static final class Ai {
@@ -109,31 +116,63 @@ public final class AppConfig {
     }
 
     private AppConfig(Path home, Path configFile, Settings s) {
+        java.util.List<String> warn = new java.util.ArrayList<>();
         this.home = home;
         this.configFile = configFile;
         this.masterKey = decodeMasterKey(s.get("MASTER_KEY"));
         this.dbFile = s.getOr("DB_FILE", home.resolve("fittrack.db").toString());
-        this.aiDailyLimit = (int) s.number("AI_DAILY_LIMIT", 20);
-        this.secureCookies = "true".equals(s.get("SECURE_COOKIES"));
-        this.localOnly = !"false".equals(s.get("LOCAL_ONLY"));
-        String delay = s.get("MOCK_AI_DELAY_MS");
+        this.aiDailyLimit = (int) s.positive("AI_DAILY_LIMIT", 20, warn);
+        this.secureCookies = s.bool("SECURE_COOKIES", false, warn);
+        this.localOnly = s.bool("LOCAL_ONLY", true, warn);
         int delayMs = 600;
+        String delay = s.get("MOCK_AI_DELAY_MS");
         if (delay != null) {
             try {
                 delayMs = Integer.parseInt(delay);
-            } catch (NumberFormatException ignored) {
-                // Standardwert
+                if (delayMs < 0 || delayMs > 60_000) throw new NumberFormatException();
+            } catch (NumberFormatException e) {
+                delayMs = 600;
+                warn.add("MOCK_AI_DELAY_MS=" + delay + " ist ungültig (0–60000 Millisekunden). Es gilt 600.");
             }
         }
         this.mockAiDelayMs = delayMs;
+
+        String model = s.getOr("AI_MODEL", "claude-sonnet-5");
+        if (!model.matches("claude-[a-z0-9.-]+")) {
+            warn.add("AI_MODEL=" + model + " ist kein gültiger Modellname (z. B. claude-sonnet-5). Es gilt claude-sonnet-5.");
+            model = "claude-sonnet-5";
+        } else if (!ModelPrices.PRICES.containsKey(model)) {
+            warn.add("Für AI_MODEL=" + model + " ist kein Preis hinterlegt; die Kostenschätzung im Admin-Bereich fehlt für dieses Modell.");
+        }
+        String effort = s.getOr("AI_EFFORT", "medium");
+        if (!EFFORTS.contains(effort)) {
+            warn.add("AI_EFFORT=" + effort + " ist ungültig (erlaubt: " + String.join(", ", EFFORTS) + "). Es gilt medium.");
+            effort = "medium";
+        }
         this.ai = new Ai(
                 s.get("ANTHROPIC_API_KEY"),
-                s.getOr("AI_MODEL", "claude-sonnet-5"),
-                s.getOr("AI_EFFORT", "medium"),
-                s.number("AI_MONTHLY_TOKEN_LIMIT", 300_000),
-                s.number("AI_GLOBAL_MONTHLY_TOKEN_LIMIT", 3_000_000),
+                model,
+                effort,
+                s.positive("AI_MONTHLY_TOKEN_LIMIT", 300_000, warn),
+                s.positive("AI_GLOBAL_MONTHLY_TOKEN_LIMIT", 3_000_000, warn),
                 s.get("ANTHROPIC_BASE_URL"));
+        String apiKey = s.get("ANTHROPIC_API_KEY");
+        if (apiKey != null && !apiKey.startsWith("sk-ant-") && s.get("ANTHROPIC_BASE_URL") == null) {
+            warn.add("ANTHROPIC_API_KEY sieht nicht wie ein Claude-API-Key aus (beginnt nicht mit sk-ant-).");
+        }
         this.food = new Food(s.get("USDA_API_KEY"), s.get("USDA_BASE_URL"), s.get("OFF_BASE_URL"));
+
+        java.util.logging.Level level = java.util.logging.Level.INFO;
+        String logLevel = s.get("LOG_LEVEL");
+        if (logLevel != null) {
+            try {
+                level = java.util.logging.Level.parse(logLevel.toUpperCase(java.util.Locale.ROOT));
+            } catch (IllegalArgumentException e) {
+                warn.add("LOG_LEVEL=" + logLevel + " ist ungültig (z. B. INFO, FINE, WARNING). Es gilt INFO.");
+            }
+        }
+        this.logLevel = level;
+        this.warnings = java.util.List.copyOf(warn);
     }
 
     public byte[] masterKey() {
@@ -218,6 +257,10 @@ public final class AppConfig {
                 "# USDA_API_KEY=...",
                 "# Barcode-Suche über Open Food Facts braucht keinen Key (Adresse nur für Tests änderbar)",
                 "# OFF_BASE_URL=https://world.openfoodfacts.org",
+                "",
+                "# --- Protokoll ------------------------------------------------------",
+                "# Log-Level für FitTrack (SEVERE, WARNING, INFO, FINE). Ausgabe zusätzlich in logs/fittrack.*.log",
+                "# LOG_LEVEL=INFO",
                 "");
         Files.writeString(file, content, StandardCharsets.UTF_8);
         setPermissions(file, "rw-------");
@@ -263,16 +306,28 @@ public final class AppConfig {
             return v == null ? fallback : v;
         }
 
-        /** Wie Number(x) || standard in JavaScript: ungültig oder 0 → Standardwert. */
-        long number(String key, long fallback) {
+        /** Positive Ganzzahl; ungültige Werte (Text, 0, negativ) ergeben den Standardwert und eine Warnung. */
+        long positive(String key, long fallback, java.util.List<String> warnings) {
             String v = get(key);
             if (v == null) return fallback;
             try {
                 double d = Double.parseDouble(v);
-                return d == 0 || !Double.isFinite(d) ? fallback : (long) d;
-            } catch (NumberFormatException e) {
-                return fallback;
+                if (d > 0 && Double.isFinite(d) && d == Math.rint(d)) return (long) d;
+            } catch (NumberFormatException ignored) {
+                // unten: Warnung
             }
+            warnings.add(key + "=" + v + " ist ungültig (positive ganze Zahl erwartet). Es gilt " + fallback + ".");
+            return fallback;
+        }
+
+        /** true/false; andere Werte ergeben den Standardwert und eine Warnung. */
+        boolean bool(String key, boolean fallback, java.util.List<String> warnings) {
+            String v = get(key);
+            if (v == null) return fallback;
+            if (v.equalsIgnoreCase("true")) return true;
+            if (v.equalsIgnoreCase("false")) return false;
+            warnings.add(key + "=" + v + " ist ungültig (true oder false). Es gilt " + fallback + ".");
+            return fallback;
         }
     }
 }

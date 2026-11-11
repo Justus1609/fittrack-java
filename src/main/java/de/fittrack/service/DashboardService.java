@@ -45,6 +45,8 @@ public final class DashboardService {
         ObjectNode body = Analytics.bodySummary(userId, date, 30);
 
         ObjectNode energy = Analytics.computeEnergy(userId, date);
+        ObjectNode load = Analytics.trainingLoadTrend(userId, date, 28);
+        ObjectNode briefing = BriefingService.forDashboard(userId, date, energy, load);
         energy.set("history", Analytics.energyHistory(userId, date, 7));
 
         ArrayNode todaySessions = Json.arr();
@@ -78,7 +80,8 @@ public final class DashboardService {
                     "daysLeft", Dates.diffDays(date, Json.str(goalPlan, "eventDate")),
                     "progress", sessionCount > 0 ? (double) doneCount / sessionCount : 0,
                     "doneCount", doneCount,
-                    "sessionCount", sessionCount);
+                    "sessionCount", sessionCount,
+                    "prediction", Analytics.racePrediction(userId, date, Json.str(goalPlan, "goalType")));
         }
 
         return Json.obj(
@@ -101,7 +104,10 @@ public final class DashboardService {
                                 "sessions", weekCompact),
                         "goal", goal,
                         "activePlans", activePlans.size()),
-                "body", Json.obj("bmi", body.get("bmi"), "weightKg", body.get("weightKg"), "metrics", body.get("metrics")),
-                "fitnessAge", Analytics.computeFitnessAge(userId, date));
+                "body", Json.obj("bmi", body.get("bmi"), "weightKg", body.get("weightKg"), "metrics", body.get("metrics"),
+                        "weightForecast", Analytics.weightForecast(userId, date, ctx)),
+                "fitnessAge", Analytics.computeFitnessAge(userId, date),
+                "briefing", briefing,
+                "load", load);
     }
 }

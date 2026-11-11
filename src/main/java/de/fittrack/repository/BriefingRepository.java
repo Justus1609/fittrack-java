@@ -24,6 +24,15 @@ public final class BriefingRepository {
                 created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')""", userId, date, Crypto.seal(CTX, userId, data));
     }
 
+    /** Alle gespeicherten Kurzmeldungen (für den DSGVO-Export). */
+    public static java.util.List<ObjectNode> listForUser(long userId) {
+        return Database.query("SELECT date, data_enc FROM daily_briefings WHERE user_id = ? ORDER BY date", rs -> {
+            ObjectNode o = de.fittrack.lib.Json.obj("date", rs.getString("date"));
+            o.setAll((ObjectNode) Crypto.unseal(CTX, userId, rs.getString("data_enc")));
+            return o;
+        }, userId);
+    }
+
     public static void deleteForUser(long userId) {
         Database.update("DELETE FROM daily_briefings WHERE user_id = ?", userId);
     }

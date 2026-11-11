@@ -52,6 +52,12 @@ public final class OpenFoodFactsProvider {
         return c;
     }
 
+    /** Beim Herunterfahren der Anwendung: Client freigeben. */
+    public static synchronized void shutdown() {
+        de.fittrack.lib.HttpClients.close(http);
+        http = null;
+    }
+
     private static String base() {
         String b = AppConfig.get().food.offBaseUrl;
         return b != null ? b : DEFAULT_BASE;

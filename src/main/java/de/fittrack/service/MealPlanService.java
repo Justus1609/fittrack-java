@@ -266,4 +266,82 @@ public final class MealPlanService {
         List<Long> ids = NutritionRepository.addLogEntries(userId, entries);
         return Json.obj("added", ids.size(), "date", entryDate);
     }
+
+    // ------------------------------------------------------------------ Einkaufsliste (F3)
+
+    /** Reihenfolge wie beim Einkaufen: frische Ware zuerst, Getränke und Sonstiges zuletzt. */
+    private static final List<String> CATEGORY_ORDER = List.of("Obst", "Gemüse", "Brot & Backwaren", "Milchprodukte & Ei",
+            "Pflanzliche Alternativen", "Fleisch", "Fisch & Meeresfrüchte", "Hülsenfrüchte & Soja", "Getreide & Beilagen",
+            "Nüsse & Samen", "Öle & Fette", "Saucen & Sonstiges", "Snacks & Süßes", "Fertiggerichte", "Getränke");
+
+    /** Auf handliche Mengen runden: unter 50 g auf 5 g, sonst auf 10 g. */
+    static long roundShopping(double grams) {
+        return grams < 50 ? Math.max(5, Math.round(Math.ceil(grams / 5) * 5)) : Math.round(Math.ceil(grams / 10) * 10);
+    }
+
+    /**
+     * Alle Zutaten eines Essensplans zusammengerechnet und nach Kategorie gruppiert.
+     * Optional nur ein Teil der Tage (from/to); Portionsangaben („≈ 3 Stück“) helfen beim Einkaufen.
+     */
+    public static ObjectNode shoppingList(long userId, long planId, String from, String to) {
+        ObjectNode plan = NutritionRepository.getMealPlan(userId, planId);
+        if (plan == null) throw HttpError.notFound("Essensplan nicht gefunden.");
+        record Item(String ref, String name, double grams, int uses) {
+        }
+        Map<String, Item> byRef = new java.util.LinkedHashMap<>();
+        int dayCount = 0;
+        for (JsonNode day : Json.arrOrEmpty(plan, "days")) {
+            String date = Json.str(day, "date");
+            if ((from != null && date.compareTo(from) < 0) || (to != null && date.compareTo(to) > 0)) continue;
+            dayCount++;
+            for (JsonNode meal : day.get("meals")) {
+                for (JsonNode it : meal.get("items")) {
+                    String ref = Json.str(it, "foodRef");
+                    if (ref == null) continue;
+                    double grams = it.path("grams").asDouble();
+                    Item prev = byRef.get(ref);
+                    byRef.put(ref, prev == null ? new Item(ref, Json.str(it, "name"), grams, 1)
+                            : new Item(ref, prev.name(), prev.grams() + grams, prev.uses() + 1));
+                }
+            }
+        }
+        Map<String, List<ObjectNode>> groups = new java.util.TreeMap<>((a, b) -> {
+            int ia = CATEGORY_ORDER.indexOf(a);
+            int ib = CATEGORY_ORDER.indexOf(b);
+            if (ia < 0) ia = CATEGORY_ORDER.size();
+            if (ib < 0) ib = CATEGORY_ORDER.size();
+            return ia != ib ? Integer.compare(ia, ib) : a.compareTo(b);
+        });
+        for (Item item : byRef.values()) {
+            JsonNode food = FoodService.getFood(userId, item.ref());
+            String category = food != null && food.hasNonNull("category") ? food.get("category").asText() : "Sonstiges";
+            if (category.startsWith(de.fittrack.service.food.OpenFoodFactsProvider.LABEL)) category = "Sonstiges";
+            long amount = roundShopping(item.grams());
+            ObjectNode out = Json.obj("ref", item.ref(), "name", food != null ? food.get("name").asText() : item.name(),
+                    "grams", amount, "uses", item.uses(), "hint", null);
+            // Stückangabe, wenn das Lebensmittel eine Portion „1 Stück“, „1 Ei“ o. Ä. hat
+            if (food != null) {
+                for (JsonNode portion : Json.arrOrEmpty(food, "portions")) {
+                    String label = portion.get("label").asText();
+                    double g = portion.get("grams").asDouble();
+                    if (g > 0 && label.matches("^1 (Stück|Ei.*|Filet|Steak|Riegel|Wrap|Brötchen|Becher|Packung|Dose.*|Scheibe)$")) {
+                        long count = Math.max(1, Math.round(item.grams() / g));
+                        String unit = label.substring(2).replaceFirst(" \\(.*\\)$", "");
+                        out.put("hint", "≈ " + count + " × " + unit);
+                        break;
+                    }
+                }
+            }
+            groups.computeIfAbsent(category, k -> new ArrayList<>()).add(out);
+        }
+        ArrayNode result = Json.arr();
+        int total = 0;
+        for (Map.Entry<String, List<ObjectNode>> g : groups.entrySet()) {
+            g.getValue().sort((a, b) -> a.get("name").asText().compareToIgnoreCase(b.get("name").asText()));
+            total += g.getValue().size();
+            result.add(Json.obj("category", g.getKey(), "items", Json.arr(g.getValue())));
+        }
+        return Json.obj("planId", planId, "title", plan.get("title"), "startDate", plan.get("startDate"), "endDate", plan.get("endDate"),
+                "days", dayCount, "itemCount", total, "groups", result);
+    }
 }

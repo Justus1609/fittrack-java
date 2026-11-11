@@ -96,7 +96,8 @@ public final class ChatTools {
             "get_training_sessions", "Liest geplante Einheiten …",
             "get_workouts", "Liest absolvierte Trainings …",
             "get_nutrition_day", "Liest Ernährungstagebuch …",
-            "get_nutrition_week", "Liest Wochenbilanz …");
+            "get_nutrition_week", "Liest Wochenbilanz …",
+            CoachActions.TOOL_NAME, "Bereitet einen Vorschlag vor …");
 
     /** Fehler eines Tools (geht als is_error an die KI zurück). */
     public static final class ToolException extends RuntimeException {
@@ -249,6 +250,7 @@ public final class ChatTools {
                 String sportLabel = Constants.text(Constants.SPORTS, sport);
                 JsonNode distance = s.get("distanceKm");
                 out.add(Json.obj(
+                        "id", s.get("id"),
                         "date", s.get("date"),
                         "title", s.get("title"),
                         "sport", sportLabel != null ? sportLabel : sport,
@@ -278,7 +280,7 @@ public final class ChatTools {
                 entry.set("minutes", Json.num(entry.get("minutes").asDouble() + Json.dbl(w, "durationMin", 0)));
                 entry.set("km", Json.num(Js.round1(entry.get("km").asDouble() + Json.dbl(w, "distanceKm", 0))));
             }
-            Map<String, String> sources = Map.of("manual", "manuell", "plan", "Plan", "apple_health", "Apple Health");
+            Map<String, String> sources = Map.of("manual", "manuell", "plan", "Plan", "apple_health", "Apple Health", "gpx", "GPX-Datei");
             ArrayNode workouts = Json.arr();
             for (ObjectNode w : list.subList(Math.max(0, list.size() - 40), list.size())) {
                 String sport = Json.str(w, "sport");

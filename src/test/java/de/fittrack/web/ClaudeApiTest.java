@@ -175,10 +175,13 @@ class ClaudeApiTest {
         JsonNode done = res.data().get(res.data().size() - 1);
         assertEquals("done", done.get("type").asText());
         assertEquals(6000, done.get("tokens").get("used").asInt()); // zwei Runden à 3.000 Tokens
-        // Grenzen des Coaches stehen im System-Prompt, die Tools sind nur lesend
+        // Grenzen des Coaches stehen im System-Prompt; die Tools lesen nur – Änderungen gibt es nur als Vorschlag
         JsonNode first = fake.calls.get(0);
         assertTrue(first.get("system").asText().contains("nur bei Fragen zu diesen Daten"));
-        for (JsonNode t : first.get("tools")) assertTrue(t.get("name").asText().startsWith("get_"));
+        for (JsonNode t : first.get("tools")) {
+            String name = t.get("name").asText();
+            assertTrue(name.startsWith("get_") || name.equals("propose_action"), name);
+        }
         assertEquals("medium", first.get("output_config").get("effort").asText());
         assertEquals("ephemeral", first.get("cache_control").get("type").asText());
     }

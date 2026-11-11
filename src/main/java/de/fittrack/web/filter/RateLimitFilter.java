@@ -18,7 +18,10 @@ import java.util.function.Function;
 
 /**
  * Rate-Limits wie im Original (Zähler pro Schlüssel in einem Zeitfenster):
- *  - Login und Registrierung: 20 Versuche in 15 Minuten pro IP-Adresse (gegen Durchprobieren von Passwörtern)
+ *  - Login, Registrierung, zweiter Faktor und „Passwort vergessen“: 20 Versuche in 15 Minuten pro IP-Adresse
+ *    (gegen Durchprobieren von Passwörtern; zusätzlich zählt LoginAttempts Fehlversuche pro Konto)
+ *  - Kalender-Abo: 60 Abrufe pro Minute pro IP-Adresse (gegen Durchprobieren von Tokens)
+ *  - Freitext-Eintrag und KI-Kurzmeldung: 20 pro 10 Minuten pro Nutzer (können Tokens kosten)
  *  - KI-Coach: 30 Fragen in 10 Minuten pro Nutzer
  *  - Lebensmittelsuche: 60 Anfragen pro Minute pro Nutzer (schützt das USDA-Abfragelimit)
  */
@@ -68,15 +71,24 @@ public class RateLimitFilter extends HttpFilter {
             "Zu viele Fragen in kurzer Zeit. Bitte warte ein paar Minuten.");
     private final Limiter search = new Limiter(60_000L, 60, r -> userKey("food-search", r),
             "Zu viele Suchanfragen. Bitte kurz warten.");
+    private final Limiter calendar = new Limiter(60_000L, 60, HttpServletRequest::getRemoteAddr,
+            "Zu viele Kalender-Abrufe. Bitte kurz warten.");
+    private final Limiter aiSmall = new Limiter(10 * 60 * 1000L, 20, r -> userKey("ai-small", r),
+            "Zu viele Anfragen in kurzer Zeit. Bitte warte ein paar Minuten.");
+
+    private static final java.util.Set<String> AUTH_PATHS = java.util.Set.of("/auth/login", "/auth/register", "/auth/login/verify", "/auth/recover");
 
     @Override
     protected void doFilter(HttpServletRequest req, HttpServletResponse res, FilterChain chain) throws IOException, ServletException {
         String method = req.getMethod().toUpperCase(Locale.ROOT);
         String path = ApiServlet.apiPath(req);
         if (path.endsWith("/") && path.length() > 1) path = path.substring(0, path.length() - 1);
-        if (method.equals("POST") && (path.equals("/auth/login") || path.equals("/auth/register"))) auth.check(req);
+        boolean read = method.equals("GET") || method.equals("HEAD");
+        if (method.equals("POST") && AUTH_PATHS.contains(path)) auth.check(req);
         else if (method.equals("POST") && path.equals("/ai/chat")) chat.check(req);
-        else if ((method.equals("GET") || method.equals("HEAD")) && path.equals("/nutrition/foods/search")) search.check(req);
+        else if (method.equals("POST") && (path.equals("/nutrition/parse") || path.equals("/ai/briefing"))) aiSmall.check(req);
+        else if (read && (path.equals("/nutrition/foods/search") || path.startsWith("/nutrition/foods/barcode/"))) search.check(req);
+        else if (read && path.startsWith("/calendar/")) calendar.check(req);
         chain.doFilter(req, res);
     }
 }

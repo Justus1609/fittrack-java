@@ -9,6 +9,9 @@ import de.fittrack.lib.Crypto;
 import de.fittrack.lib.HttpError;
 import de.fittrack.lib.Json;
 import de.fittrack.lib.Validate;
+import de.fittrack.db.Database;
+import de.fittrack.repository.AiUsageRepository;
+import de.fittrack.repository.BriefingRepository;
 import de.fittrack.repository.MetricRepository;
 import de.fittrack.repository.NutritionRepository;
 import de.fittrack.repository.PlanRepository;
@@ -17,6 +20,9 @@ import de.fittrack.repository.SettingsRepository;
 import de.fittrack.repository.User;
 import de.fittrack.repository.UserRepository;
 import de.fittrack.repository.WorkoutRepository;
+import de.fittrack.service.CalendarService;
+import de.fittrack.service.DemoDataService;
+import de.fittrack.service.SecurityService;
 import de.fittrack.service.UserContext;
 import de.fittrack.web.support.ApiRequest;
 import de.fittrack.web.support.ApiServlet;
@@ -28,7 +34,10 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/** Profil, Zugangsdaten, DSGVO-Export, Konto löschen, Dashboard-Layout (Port von server/routes/profile.js). */
+/**
+ * Profil, Zugangsdaten, DSGVO-Export, Konto löschen, Dashboard-Layout (Port von server/routes/profile.js),
+ * dazu Kontosicherheit (F17/F18), Kalender-Abo (F4) und Beispieldaten (F12).
+ */
 @WebServlet(name = "ProfileServlet", urlPatterns = "/api/profile/*")
 public class ProfileServlet extends ApiServlet {
 
@@ -44,6 +53,85 @@ public class ProfileServlet extends ApiServlet {
         post("/profile/delete", this::deleteAccount);
         get("/profile/dashboard", r -> Json.obj("layout", SettingsRepository.getDashboardLayout(r.userId())));
         put("/profile/dashboard", this::saveDashboard);
+
+        // Kontosicherheit (F17/F18)
+        get("/profile/security", r -> SecurityService.overview(UserRepository.findById(r.userId()), r.sessionToken()));
+        post("/profile/recovery-codes", r -> {
+            confirmPassword(r.userId(), r.bodyObject().get("password"));
+            return Json.obj("recoveryCodes", Json.arr(SecurityService.issueRecoveryCodes(r.userId())));
+        });
+        post("/profile/totp/setup", r -> {
+            User user = confirmPassword(r.userId(), r.bodyObject().get("password"));
+            if (user.totpEnabled()) throw HttpError.conflict("Die Zwei-Faktor-Anmeldung ist schon aktiv.");
+            return SecurityService.startTotpSetup(user);
+        });
+        post("/profile/totp/enable", r -> {
+            String code = Validate.text(r.bodyObject().get("code"), "Code").length(6, 10).get();
+            SecurityService.enableTotp(UserRepository.findById(r.userId()), code);
+            // Wer 2FA einschaltet, braucht Ersatzcodes für den Fall, dass das Handy fehlt
+            if (SecurityService.recoveryCodeStatus(r.userId()).get("remaining").asInt() == 0) {
+                return Json.obj("ok", true, "recoveryCodes", Json.arr(SecurityService.issueRecoveryCodes(r.userId())));
+            }
+            return Json.obj("ok", true);
+        });
+        post("/profile/totp/disable", r -> {
+            SecurityService.disableTotp(confirmPassword(r.userId(), r.bodyObject().get("password")));
+            return Json.obj("ok", true);
+        });
+        delete("/profile/sessions/:sid", r -> {
+            if (!SessionRepository.revokeSession(r.userId(), r.param("sid"))) throw HttpError.notFound("Sitzung nicht gefunden.");
+            return Json.obj("ok", true);
+        });
+        post("/profile/sessions/logout-others", r -> {
+            SessionRepository.deleteOtherSessions(r.userId(), r.sessionToken());
+            return Json.obj("ok", true);
+        });
+
+        // Kalender-Abo (F4)
+        get("/profile/calendar", r -> calendarStatus(UserRepository.findById(r.userId())));
+        post("/profile/calendar", r -> {
+            ObjectNode created = CalendarService.create(r.userId());
+            ObjectNode out = calendarStatus(UserRepository.findById(r.userId()));
+            out.set("token", created.get("token"));
+            return out;
+        });
+        delete("/profile/calendar", r -> {
+            CalendarService.disable(r.userId());
+            return calendarStatus(UserRepository.findById(r.userId()));
+        });
+
+        // Beispieldaten per Knopf (F12)
+        get("/profile/demo-data", r -> Json.obj("hasData", hasHealthData(r.userId())));
+        post("/profile/demo-data", this::loadDemoData);
+        post("/profile/demo-data/clear", r -> {
+            confirmPassword(r.userId(), r.bodyObject().get("password"));
+            return DemoDataService.clear(r.userId());
+        });
+    }
+
+    private static ObjectNode calendarStatus(User user) {
+        return Json.obj("enabled", user.calendarEnabled(), "createdAt", user.calendarCreatedAt());
+    }
+
+    private static boolean hasHealthData(long userId) {
+        for (String table : List.of("training_plans", "workouts", "food_log", "meal_plans")) {
+            if (Database.queryLong("SELECT COUNT(*) FROM " + table + " WHERE user_id = ?", userId) > 0) return true;
+        }
+        // Das Gewicht aus der Registrierung zählt nicht als „Daten vorhanden“
+        return Database.queryLong("SELECT COUNT(*) FROM body_metrics WHERE user_id = ?", userId) > 1;
+    }
+
+    /** Lädt 90 Tage Beispieldaten ins eigene Konto. Vorhandene Daten werden nur mit replace=true ersetzt. */
+    private JsonNode loadDemoData(ApiRequest r) throws Exception {
+        boolean replace = Boolean.TRUE.equals(Validate.bool(r.bodyObject().get("replace"), "Ersetzen", true));
+        long userId = r.userId();
+        if (hasHealthData(userId)) {
+            if (!replace) throw HttpError.conflict("In deinem Konto sind schon Daten. Beispieldaten würden sie ersetzen.");
+            DemoDataService.clear(userId);
+        }
+        ObjectNode summary = DemoDataService.seed(userId);
+        r.status(201);
+        return summary;
     }
 
     private JsonNode updateProfile(ApiRequest r) {
@@ -95,7 +183,14 @@ public class ProfileServlet extends ApiServlet {
                 "workouts", Json.arr(WorkoutRepository.listWorkouts(userId, null, null)),
                 "foodLog", Json.arr(NutritionRepository.listLogEntries(userId, "0000-01-01", "9999-12-31")),
                 "customFoods", Json.arr(NutritionRepository.listCustomFoods(userId)),
-                "mealPlans", Json.arr(NutritionRepository.listMealPlans(userId)));
+                "mealPlans", Json.arr(NutritionRepository.listMealPlans(userId)),
+                "dailyBriefings", Json.arr(BriefingRepository.listForUser(userId)),
+                "aiUsage", Json.arr(AiUsageRepository.listForUser(userId)),
+                "security", Json.obj(
+                        "twoFactorEnabled", user.totpEnabled(),
+                        "recoveryCodes", SecurityService.recoveryCodeStatus(userId),
+                        "calendarSubscription", calendarStatus(user),
+                        "sessions", SecurityService.overview(user, r.sessionToken()).get("sessions")));
         r.response().setHeader("Content-Disposition", "attachment; filename=\"fittrack-export.json\"");
         return data;
     }

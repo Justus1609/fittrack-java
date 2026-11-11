@@ -50,6 +50,8 @@ public interface PlanProvider {
         public UsageListener onUsage = (u, m) -> { };
         public StreamSignal signal = new StreamSignal();
         public List<String> feedback = List.of();
+        /** Bisheriger Verlauf beim Neuplanen (Replan), als kurze Stichpunkte für den Prompt. */
+        public List<String> context = List.of();
         public long maxTokens;
         /** Nur Essenspläne mit KI: erlaubte Lebensmittel und Aufteilung der Mahlzeiten. */
         public List<ObjectNode> foods = List.of();
@@ -61,6 +63,7 @@ public interface PlanProvider {
             o.onUsage = onUsage;
             o.signal = signal;
             o.feedback = feedback;
+            o.context = context;
             o.maxTokens = maxTokens;
             o.foods = foods;
             o.split = split;

@@ -11,6 +11,7 @@ import de.fittrack.lib.Validate;
 import de.fittrack.repository.User;
 import de.fittrack.repository.UserRepository;
 import de.fittrack.service.AiAccess;
+import de.fittrack.service.BriefingService;
 import de.fittrack.service.ai.AiProviders;
 import de.fittrack.service.ai.ChatService;
 import de.fittrack.service.ai.ClaudeProvider;
@@ -41,6 +42,11 @@ public class AiServlet extends ApiServlet {
             return status;
         });
         post("/ai/chat", this::chat);
+        // Tages-Kurzmeldung von Claude formulieren lassen (F10); ohne KI kommt sie regelbasiert über /dashboard
+        post("/ai/briefing", r -> {
+            String date = Validate.isoDateOpt(r.bodyObject().get("date"), "Datum");
+            return Json.obj("briefing", BriefingService.withAi(r.userId(), date != null ? date : Dates.todayIso()));
+        });
     }
 
     /** Prüft den Gesprächsverlauf aus dem Browser (nur Text, begrenzte Länge). */

@@ -49,7 +49,19 @@ public final class UsdaProvider {
     private static final List<String> DATA_TYPES = List.of("Foundation", "SR Legacy", "Survey (FNDDS)");
     private static final int PAGE_SIZE = 25;
 
-    private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(TIMEOUT).build();
+    /** Entsteht erst bei der ersten Anfrage und wird beim Herunterfahren geschlossen (kein Thread bleibt nach dem Redeploy). */
+    private static HttpClient http;
+
+    private static synchronized HttpClient client() {
+        if (http == null) http = HttpClient.newBuilder().connectTimeout(TIMEOUT).build();
+        return http;
+    }
+
+    /** Beim Herunterfahren der Anwendung: Client freigeben (siehe {@link de.fittrack.lib.HttpClients#close}). */
+    public static synchronized void shutdown() {
+        de.fittrack.lib.HttpClients.close(http);
+        http = null;
+    }
 
     // Nährstoffe: ID (neu) bzw. Nummer (alt) laut FoodData Central
     private record Nutrient(int[] ids, List<String> numbers) {
@@ -85,7 +97,7 @@ public final class UsdaProvider {
         else b.GET();
         HttpResponse<String> res;
         try {
-            res = HTTP.send(b.build(), HttpResponse.BodyHandlers.ofString());
+            res = client().send(b.build(), HttpResponse.BodyHandlers.ofString());
         } catch (IOException e) {
             throw new HttpError(502, "USDA FoodData Central ist gerade nicht erreichbar.");
         } catch (InterruptedException e) {

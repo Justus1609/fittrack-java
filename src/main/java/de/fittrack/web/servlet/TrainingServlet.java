@@ -41,6 +41,7 @@ public class TrainingServlet extends ApiServlet {
                 "ai", AiProviders.aiInfo(UserRepository.findById(r.userId()))));
         get("/training/plans", r -> Json.obj("plans", Json.arr(PlanRepository.listPlans(r.userId()))));
         post("/training/plans/generate", this::generate);
+        post("/training/plans/:id/replan", this::replan);
         post("/training/plans", this::createPlan);
         get("/training/plans/:id", r -> {
             ObjectNode plan = PlanRepository.getPlan(r.userId(), r.idParam("id"));
@@ -106,6 +107,31 @@ public class TrainingServlet extends ApiServlet {
                     stream.send(event);
                 }, stream.signal());
                 stream.send(Json.obj("type", "result", "plan", plan));
+            } catch (Exception e) {
+                stream.fail(e);
+            }
+        }
+        return null;
+    }
+
+    /** Plan an den aktuellen Stand anpassen (F5), als Stream wie die Generierung. */
+    private JsonNode replan(ApiRequest r) throws Exception {
+        long planId = r.idParam("id");
+        String today = Dates.todayIso();
+        ObjectNode plan = PlanRepository.getPlan(r.userId(), planId);
+        if (plan == null) throw HttpError.notFound("Plan nicht gefunden.");
+        // Fehler im Zeitraum oder Plan-Typ als normaler 400er, bevor der Stream startet
+        TrainingService.GenerateInput input = TrainingService.replanInput(plan, today);
+        TrainingService.resolvePlanRange(input.goal(), input.startDate(), input.eventDate(), input.weeks());
+        AiAccess.checkDailyLimit(r.userId());
+        try (NdjsonStream stream = NdjsonStream.open(r)) {
+            try {
+                ObjectNode result = TrainingService.replanPlan(r.userId(), planId, today, p -> {
+                    ObjectNode event = Json.obj("type", "progress");
+                    event.setAll(p);
+                    stream.send(event);
+                }, stream.signal());
+                stream.send(Json.obj("type", "result", "plan", result));
             } catch (Exception e) {
                 stream.fail(e);
             }

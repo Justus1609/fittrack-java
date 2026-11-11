@@ -76,4 +76,10 @@ public final class ApiClient {
     public String cookie() {
         return cookie;
     }
+
+    /** Sitzung direkt setzen (für Tests, die Konten ohne Login anlegen, um das Anmelde-Limit zu schonen). */
+    public ApiClient withSession(String token) {
+        this.cookie = "fittrack_sid=" + token;
+        return this;
+    }
 }

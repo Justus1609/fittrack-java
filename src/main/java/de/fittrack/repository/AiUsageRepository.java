@@ -47,6 +47,13 @@ public final class AiUsageRepository {
         return Database.queryLong("SELECT COALESCE(SUM(input_tokens + output_tokens), 0) AS n FROM ai_usage WHERE created_at >= ?", sinceIso);
     }
 
+    /** Alle KI-Anfragen eines Nutzers (für den DSGVO-Export). */
+    public static List<ObjectNode> listForUser(long userId) {
+        return Database.query("SELECT kind, model, input_tokens, output_tokens, created_at FROM ai_usage WHERE user_id = ? ORDER BY created_at",
+                rs -> Json.obj("kind", rs.getString("kind"), "model", rs.getString("model"), "inputTokens", rs.getLong("input_tokens"),
+                        "outputTokens", rs.getLong("output_tokens"), "createdAt", rs.getString("created_at")), userId);
+    }
+
     /** Verbrauch je Nutzer (für die Admin-Tabelle). */
     public static Map<Long, Usage> usageByUserSince(String sinceIso) {
         Map<Long, Usage> out = new HashMap<>();

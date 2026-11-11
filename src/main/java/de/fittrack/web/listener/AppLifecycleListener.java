@@ -1,10 +1,14 @@
 package de.fittrack.web.listener;
 
 import de.fittrack.config.AppConfig;
+import de.fittrack.config.BuildInfo;
 import de.fittrack.db.Database;
 import de.fittrack.lib.Crypto;
+import de.fittrack.repository.LoginChallengeRepository;
 import de.fittrack.repository.SessionRepository;
 import de.fittrack.service.ai.ClaudeProvider;
+import de.fittrack.service.food.OpenFoodFactsProvider;
+import de.fittrack.service.food.UsdaProvider;
 import de.fittrack.web.support.NdjsonStream;
 
 import javax.servlet.ServletContextEvent;
@@ -22,7 +26,8 @@ import java.util.logging.Logger;
 
 /**
  * Start und Ende der Anwendung (entspricht server/index.js):
- * Konfiguration laden, Datenbank öffnen, abgelaufene Sitzungen stündlich löschen.
+ * Konfiguration laden (ungültige Werte als Warnung melden), Datenbank öffnen, abgelaufene Sitzungen
+ * und Anmeldeschritte stündlich löschen.
  * Beim Herunterfahren werden Timer, Verbindungen und der JDBC-Treiber freigegeben,
  * damit Tomcat beim Neu-Deployen keine Speicherlecks meldet.
  */
@@ -35,8 +40,12 @@ public class AppLifecycleListener implements ServletContextListener {
     @Override
     public void contextInitialized(ServletContextEvent event) {
         AppConfig config = AppConfig.load();
+        // Log-Level aus der Konfiguration (LOG_LEVEL); die Ausgabe in logs/fittrack.*.log regelt WEB-INF/classes/logging.properties
+        Logger.getLogger("de.fittrack").setLevel(config.logLevel);
+        for (String warning : config.warnings) LOG.warning("[config] " + warning);
         Database.init(config.dbFile);
         SessionRepository.purgeExpiredSessions();
+        LoginChallengeRepository.purgeExpired();
 
         scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "fittrack-wartung");
@@ -46,6 +55,7 @@ public class AppLifecycleListener implements ServletContextListener {
         scheduler.scheduleAtFixedRate(() -> {
             try {
                 SessionRepository.purgeExpiredSessions();
+                LoginChallengeRepository.purgeExpired();
             } catch (RuntimeException e) {
                 LOG.log(Level.WARNING, "[Wartung] Sitzungen konnten nicht aufgeräumt werden", e);
             }
@@ -53,7 +63,8 @@ public class AppLifecycleListener implements ServletContextListener {
         // Vergleichs-Hash für Logins mit unbekannter E-Mail vorab berechnen (gleiche Antwortzeit ab dem ersten Login)
         scheduler.execute(Crypto::dummyHash);
 
-        LOG.info("[FitTrack] gestartet unter " + event.getServletContext().getContextPath()
+        LOG.info("[FitTrack] Version " + BuildInfo.VERSION + (BuildInfo.COMMIT != null ? " (" + BuildInfo.COMMIT + ")" : "")
+                + " gestartet unter " + event.getServletContext().getContextPath()
                 + " – Daten in " + config.home
                 + ", KI: " + (config.ai.configured ? "API-Key hinterlegt (" + config.ai.model + ")" : "ohne API-Key (Vorlagen-Generator)")
                 + ", USDA: " + (config.food.usdaConfigured() ? "API-Key hinterlegt" : "aus"));
@@ -64,6 +75,8 @@ public class AppLifecycleListener implements ServletContextListener {
         if (scheduler != null) scheduler.shutdownNow();
         NdjsonStream.shutdown();
         ClaudeProvider.shutdown();
+        UsdaProvider.shutdown();
+        OpenFoodFactsProvider.shutdown();
         Database.close();
         ClassLoader own = Thread.currentThread().getContextClassLoader();
         for (Driver driver : Collections.list(DriverManager.getDrivers())) {
