@@ -193,3 +193,48 @@ CREATE TABLE IF NOT EXISTS ai_usage (
   created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE INDEX IF NOT EXISTS idx_ai_usage_user ON ai_usage(user_id, created_at);
+
+-- ---------------------------------------------------------------------
+-- Profilbild, Avatar und freigeschaltete Objekte
+-- ---------------------------------------------------------------------
+-- Hochgeladenes Profilbild (verschlüsselt wie alle Inhalte). Die Avatar-Einstellungen
+-- (Hautfarbe, Frisur, Objekte, …) stehen im Profil des Nutzers (users.profile_enc).
+CREATE TABLE IF NOT EXISTS profile_photos (
+  user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  data_enc   TEXT NOT NULL,                -- Bildtyp und Bilddaten (Base64)
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+-- Per Serie (Streak) freigeschaltete Avatar-Objekte. Einmal verdient, bleiben sie erhalten,
+-- auch wenn die Serie später reißt. Admins haben unabhängig davon alle Objekte.
+CREATE TABLE IF NOT EXISTS avatar_unlocks (
+  user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  item_id     TEXT NOT NULL,               -- Schlüssel aus AvatarCatalog, z. B. cap
+  unlocked_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  PRIMARY KEY (user_id, item_id)
+);
+
+-- ---------------------------------------------------------------------
+-- Telegram: Essensplan zu den gewünschten Zeiten zuschicken
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS telegram_settings (
+  user_id         INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  enabled         INTEGER NOT NULL DEFAULT 0, -- Nachrichten eingeschaltet
+  times           TEXT NOT NULL,              -- JSON: Uhrzeit je Mahlzeit, z. B. {"breakfast":"07:30","snack":null} (keine sensiblen Daten)
+  chat_enc        TEXT,                       -- verbundener Telegram-Chat (ID, Name), verschlüsselt. NULL = nicht verbunden
+  chat_hash       TEXT,                       -- HMAC der Chat-ID, um eingehende Nachrichten (/stop) zuzuordnen
+  link_code_hash  TEXT,                       -- HMAC des Verbindungscodes (der Code selbst steht nur im Link)
+  link_expires_at TEXT,
+  last_error      TEXT,                       -- letzte Ablehnung durch Telegram, z. B. Bot blockiert
+  updated_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS idx_telegram_chat ON telegram_settings(chat_hash);
+
+-- Was schon verschickt wurde: höchstens eine Nachricht pro Nutzer, Tag und Mahlzeit
+CREATE TABLE IF NOT EXISTS telegram_deliveries (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  date    TEXT NOT NULL,                      -- JJJJ-MM-TT
+  meal    TEXT NOT NULL,                      -- breakfast, lunch, dinner, snack oder notice (Hinweis: kein Essensplan)
+  sent_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  PRIMARY KEY (user_id, date, meal)
+);

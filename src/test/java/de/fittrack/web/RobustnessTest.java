@@ -166,6 +166,26 @@ class RobustnessTest {
         assertEquals("no-store", new ApiClient(base).call("GET", "/health").headers().firstValue("cache-control").orElse(""));
     }
 
+    /**
+     * Nach einem Update muss der Browser die neue Startseite bekommen. index.html ist nach jedem Build gleich groß
+     * (nur die Hashes der Skriptnamen ändern sich) und trägt im reproduzierbaren Build denselben Zeitstempel.
+     * Ein ETag aus Größe und Änderungszeit bliebe deshalb gleich: Der Server würde „304 Not Modified“ antworten
+     * und der Browser bei der alten Seite bleiben. Der ETag muss aus dem Inhalt entstehen (useStrongETags in web.xml).
+     */
+    @Test
+    void startseiteKommtNachEinemUpdateNeu() {
+        ApiClient anon = new ApiClient(site);
+        String etag = anon.call("GET", "/index.html").headers().firstValue("etag").orElse("");
+        assertFalse(etag.isEmpty(), "ETag fehlt");
+        assertFalse(etag.startsWith("W/"), "ETag aus dem Inhalt, nicht aus Größe und Änderungszeit: " + etag);
+        // Unveränderte Seite: Der Browser darf seine Kopie behalten
+        assertEquals(304, anon.call("GET", "/index.html", null, Map.of("If-None-Match", etag)).status());
+        // Kopie einer früheren Fassung mit gleicher Größe und gleichem Zeitstempel: Die Seite kommt neu
+        File page = new File("src/main/webapp/index.html");
+        String sameSizeAndTime = "W/\"" + page.length() + "-" + page.lastModified() + "\"";
+        assertEquals(200, anon.call("GET", "/index.html", null, Map.of("If-None-Match", sameSizeAndTime)).status());
+    }
+
     @Test
     void localOnlyErkenntNurLoopbackAdressen() {
         assertTrue(de.fittrack.web.filter.LocalOnlyFilterAccess.isLoopback("127.0.0.1"));

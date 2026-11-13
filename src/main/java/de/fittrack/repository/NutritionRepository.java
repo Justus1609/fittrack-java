@@ -52,6 +52,12 @@ public final class NutritionRepository {
                 NutritionRepository::mapLogEntry, userId, from, to);
     }
 
+    /** Tage mit mindestens einem Tagebucheintrag bis einschließlich until, aufsteigend (für die Ernährungs-Serie). */
+    public static List<String> loggedDays(long userId, String until) {
+        return Database.query("SELECT DISTINCT date FROM food_log WHERE user_id = ? AND date <= ? ORDER BY date",
+                rs -> rs.getString(1), userId, until);
+    }
+
     public static List<ObjectNode> listLogEntries(long userId, String date) {
         return listLogEntries(userId, date, date);
     }
@@ -123,6 +129,13 @@ public final class NutritionRepository {
 
     public static List<ObjectNode> listMealPlans(long userId) {
         return Database.query("SELECT * FROM meal_plans WHERE user_id = ? ORDER BY created_at DESC", NutritionRepository::mapMealPlan, userId);
+    }
+
+    /** Der zuletzt erstellte Essensplan, der diesen Tag enthält (oder null). */
+    public static ObjectNode mealPlanFor(long userId, String date) {
+        return Database.queryOne("""
+                SELECT * FROM meal_plans WHERE user_id = ? AND start_date <= ? AND end_date >= ?
+                ORDER BY created_at DESC, id DESC LIMIT 1""", NutritionRepository::mapMealPlan, userId, date, date);
     }
 
     public static ObjectNode getMealPlan(long userId, long id) {

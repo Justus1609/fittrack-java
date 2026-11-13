@@ -78,6 +78,10 @@
       precompressed   liefert app.js.br bzw. app.js.gz aus, wenn der Browser Brotli bzw. gzip versteht
                       (Webpack erzeugt sie beim Bauen; spart rund 70 % Übertragung, ohne CPU-Last pro Anfrage)
       listings=false  keine Verzeichnisübersichten; showServerInfo=false: keine Tomcat-Version in Ausgaben
+      useStrongETags  ETag aus dem Inhalt der Datei statt aus Größe und Änderungszeit. Nötig, weil der Build
+                      reproduzierbar ist: Alle Dateien der WAR tragen denselben festen Zeitstempel, und index.html
+                      ist nach jedem Build gleich groß (nur die Hashes der Skriptnamen ändern sich). Ohne starke
+                      ETags bekäme der Browser nach einem Update „304 Not Modified“ und bliebe bei der alten Seite.
   -->
   <servlet>
     <servlet-name>default</servlet-name>
@@ -93,6 +97,10 @@
     <init-param>
       <param-name>showServerInfo</param-name>
       <param-value>false</param-value>
+    </init-param>
+    <init-param>
+      <param-name>useStrongETags</param-name>
+      <param-value>true</param-value>
     </init-param>
     <load-on-startup>1</load-on-startup>
   </servlet>

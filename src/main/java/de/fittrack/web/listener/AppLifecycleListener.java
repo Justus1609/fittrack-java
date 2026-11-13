@@ -9,6 +9,8 @@ import de.fittrack.repository.SessionRepository;
 import de.fittrack.service.ai.ClaudeProvider;
 import de.fittrack.service.food.OpenFoodFactsProvider;
 import de.fittrack.service.food.UsdaProvider;
+import de.fittrack.service.telegram.TelegramClient;
+import de.fittrack.service.telegram.TelegramService;
 import de.fittrack.web.support.NdjsonStream;
 
 import javax.servlet.ServletContextEvent;
@@ -27,7 +29,7 @@ import java.util.logging.Logger;
 /**
  * Start und Ende der Anwendung (entspricht server/index.js):
  * Konfiguration laden (ungültige Werte als Warnung melden), Datenbank öffnen, abgelaufene Sitzungen
- * und Anmeldeschritte stündlich löschen.
+ * und Anmeldeschritte stündlich löschen, Essenspläne per Telegram verschicken (wenn ein Bot eingerichtet ist).
  * Beim Herunterfahren werden Timer, Verbindungen und der JDBC-Treiber freigegeben,
  * damit Tomcat beim Neu-Deployen keine Speicherlecks meldet.
  */
@@ -36,6 +38,7 @@ public class AppLifecycleListener implements ServletContextListener {
 
     private static final Logger LOG = Logger.getLogger(AppLifecycleListener.class.getName());
     private ScheduledExecutorService scheduler;
+    private ScheduledExecutorService telegram;
 
     @Override
     public void contextInitialized(ServletContextEvent event) {
@@ -63,16 +66,30 @@ public class AppLifecycleListener implements ServletContextListener {
         // Vergleichs-Hash für Logins mit unbekannter E-Mail vorab berechnen (gleiche Antwortzeit ab dem ersten Login)
         scheduler.execute(Crypto::dummyHash);
 
+        // Telegram (eigener Thread, damit eine hängende Verbindung die Wartung nicht aufhält):
+        // regelmäßig eingehende Nachrichten abholen und fällige Mahlzeiten verschicken
+        if (config.telegram.configured && config.telegram.intervalSeconds > 0) {
+            telegram = Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "fittrack-telegram");
+                t.setDaemon(true);
+                return t;
+            });
+            telegram.scheduleWithFixedDelay(TelegramService::tick, 5, config.telegram.intervalSeconds, TimeUnit.SECONDS);
+        }
+
         LOG.info("[FitTrack] Version " + BuildInfo.VERSION + (BuildInfo.COMMIT != null ? " (" + BuildInfo.COMMIT + ")" : "")
                 + " gestartet unter " + event.getServletContext().getContextPath()
                 + " – Daten in " + config.home
                 + ", KI: " + (config.ai.configured ? "API-Key hinterlegt (" + config.ai.model + ")" : "ohne API-Key (Vorlagen-Generator)")
-                + ", USDA: " + (config.food.usdaConfigured() ? "API-Key hinterlegt" : "aus"));
+                + ", USDA: " + (config.food.usdaConfigured() ? "API-Key hinterlegt" : "aus")
+                + ", Telegram: " + (config.telegram.configured ? "Bot hinterlegt" : "aus"));
     }
 
     @Override
     public void contextDestroyed(ServletContextEvent event) {
         if (scheduler != null) scheduler.shutdownNow();
+        if (telegram != null) telegram.shutdownNow();
+        TelegramClient.shutdown();
         NdjsonStream.shutdown();
         ClaudeProvider.shutdown();
         UsdaProvider.shutdown();

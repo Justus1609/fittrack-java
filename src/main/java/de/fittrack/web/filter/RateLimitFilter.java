@@ -24,6 +24,7 @@ import java.util.function.Function;
  *  - Freitext-Eintrag und KI-Kurzmeldung: 20 pro 10 Minuten pro Nutzer (können Tokens kosten)
  *  - KI-Coach: 30 Fragen in 10 Minuten pro Nutzer
  *  - Lebensmittelsuche: 60 Anfragen pro Minute pro Nutzer (schützt das USDA-Abfragelimit)
+ *  - Telegram: 15 Testnachrichten bzw. Verbindungslinks in 10 Minuten pro Nutzer
  */
 @WebFilter(filterName = "RateLimitFilter", urlPatterns = "/api/*")
 public class RateLimitFilter extends HttpFilter {
@@ -76,6 +77,9 @@ public class RateLimitFilter extends HttpFilter {
     private final Limiter aiSmall = new Limiter(10 * 60 * 1000L, 20, r -> userKey("ai-small", r),
             "Zu viele Anfragen in kurzer Zeit. Bitte warte ein paar Minuten.");
 
+    private final Limiter telegram = new Limiter(10 * 60 * 1000L, 15, r -> userKey("telegram", r),
+            "Zu viele Anfragen an Telegram. Bitte warte ein paar Minuten.");
+
     private static final java.util.Set<String> AUTH_PATHS = java.util.Set.of("/auth/login", "/auth/register", "/auth/login/verify", "/auth/recover");
 
     @Override
@@ -89,6 +93,7 @@ public class RateLimitFilter extends HttpFilter {
         else if (method.equals("POST") && (path.equals("/nutrition/parse") || path.equals("/ai/briefing"))) aiSmall.check(req);
         else if (read && (path.equals("/nutrition/foods/search") || path.startsWith("/nutrition/foods/barcode/"))) search.check(req);
         else if (read && path.startsWith("/calendar/")) calendar.check(req);
+        else if (method.equals("POST") && (path.equals("/telegram/test") || path.equals("/telegram/link"))) telegram.check(req);
         chain.doFilter(req, res);
     }
 }

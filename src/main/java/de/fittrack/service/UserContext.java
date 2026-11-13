@@ -54,12 +54,18 @@ public record UserContext(
         return of(userId, Dates.todayIso());
     }
 
-    /** Öffentliche Sicht auf den Nutzer (ohne Passwort-Hash). */
+    /**
+     * Öffentliche Sicht auf den Nutzer (ohne Passwort-Hash). Die Avatar-Einstellungen liegen im Profil,
+     * gehen aber als eigenes Feld "avatar" hinaus – vollständig, auch wenn noch nichts eingestellt wurde.
+     */
     public static ObjectNode publicUser(User user) {
         ObjectNode o = Json.obj();
         o.put("id", user.id());
         o.put("email", user.email());
-        o.set("profile", user.profile());
+        ObjectNode profile = user.profile().deepCopy();
+        profile.remove("avatar");
+        o.set("profile", profile);
+        o.set("avatar", AvatarService.config(user));
         o.put("consentAt", user.consentAt());
         o.put("createdAt", user.createdAt());
         o.put("role", user.role());

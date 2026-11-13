@@ -54,6 +54,8 @@ public final class DemoDataService {
                 counts[0] += Database.update("DELETE FROM " + table + " WHERE user_id = ?", userId);
             }
             BriefingRepository.deleteForUser(userId);
+            // Ohne Tagebuch und Trainings gibt es keine Serien mehr – die damit verdienten Avatar-Objekte gehen mit
+            AvatarService.resetUnlocks(userId);
         });
         return Json.obj("deleted", counts[0]);
     }

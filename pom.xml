@@ -118,6 +118,28 @@
       </resource>
     </resources>
     <plugins>
+      <!--
+        clean leert target nur, statt den Ordner zu löschen. Liegt das Projekt in iCloud, ist target ein Link
+        auf target.nosync (wird nicht synchronisiert); das normale clean würde den Zielordner entfernen und
+        einen Link ins Leere hinterlassen, an dem der nächste Build scheitert.
+      -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-clean-plugin</artifactId>
+        <configuration>
+          <excludeDefaultDirectories>true</excludeDefaultDirectories>
+          <filesets>
+            <fileset>
+              <directory>${project.build.directory}</directory>
+              <includes>
+                <include>*</include>
+                <include>*/**</include>
+              </includes>
+              <followSymlinks>true</followSymlinks>
+            </fileset>
+          </filesets>
+        </configuration>
+      </plugin>
       <!-- Mindestversionen von JDK und Maven prüfen, bevor etwas gebaut wird (Verbesserung 36) -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>

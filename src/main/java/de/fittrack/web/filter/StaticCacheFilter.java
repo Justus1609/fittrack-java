@@ -17,6 +17,10 @@ import java.util.regex.Pattern;
  *    damit nach einem Deployment sofort die neuen Skripte geladen werden.
  *  - Übrige Dateien (CSS, Icons) → no-cache mit ETag; das kostet nur eine kurze 304-Antwort.
  *
+ * Der ETag entsteht aus dem Inhalt der Datei (useStrongETags in web.xml), nicht aus Größe und Änderungszeit:
+ * Im reproduzierbaren Build tragen alle Dateien denselben Zeitstempel, und index.html ist nach jedem Build gleich
+ * groß. Sonst bekäme der Browser nach einem Update „304 Not Modified“ und bliebe bei der alten Seite.
+ *
  * Komprimiert wird nicht hier, sondern vorab beim Bauen (Webpack erzeugt .br und .gz); das DefaultServlet
  * liefert sie aus, wenn der Browser sie versteht (precompressed in web.xml).
  */

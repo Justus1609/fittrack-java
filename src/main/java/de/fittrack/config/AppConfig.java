@@ -47,6 +47,7 @@ public final class AppConfig {
     public final int mockAiDelayMs;
     public final Ai ai;
     public final Food food;
+    public final Telegram telegram;
     /** Log-Level für de.fittrack (LOG_LEVEL: SEVERE, WARNING, INFO, FINE, …; Standard INFO). */
     public final java.util.logging.Level logLevel;
     /** Hinweise zu ungültigen Einstellungen (beim Start geloggt und im Admin-Bereich angezeigt). */
@@ -115,6 +116,35 @@ public final class AppConfig {
         }
     }
 
+    /**
+     * Telegram-Bot, der den Essensplan zu den gewünschten Zeiten verschickt.
+     * Der Token wird nur an die Bot-API übergeben, nie ausgegeben oder geloggt.
+     */
+    public static final class Telegram {
+        private final String token;
+        public final boolean configured;
+        /** Nur für Tests: andere Adresse der Bot-API (nachgebauter Server). */
+        public final String baseUrl;
+        /** Abstand in Sekunden, in dem FitTrack auf fällige Nachrichten und neue Verbindungen prüft (0 = aus). */
+        public final int intervalSeconds;
+
+        Telegram(String token, String baseUrl, int intervalSeconds) {
+            this.token = token;
+            this.configured = token != null;
+            this.baseUrl = baseUrl;
+            this.intervalSeconds = intervalSeconds;
+        }
+
+        public String token() {
+            return token;
+        }
+
+        @Override
+        public String toString() {
+            return "Telegram{configured=" + configured + "}";
+        }
+    }
+
     private AppConfig(Path home, Path configFile, Settings s) {
         java.util.List<String> warn = new java.util.ArrayList<>();
         this.home = home;
@@ -161,6 +191,23 @@ public final class AppConfig {
             warn.add("ANTHROPIC_API_KEY sieht nicht wie ein Claude-API-Key aus (beginnt nicht mit sk-ant-).");
         }
         this.food = new Food(s.get("USDA_API_KEY"), s.get("USDA_BASE_URL"), s.get("OFF_BASE_URL"));
+
+        String botToken = s.get("TELEGRAM_BOT_TOKEN");
+        if (botToken != null && !botToken.matches("\\d{5,}:[A-Za-z0-9_-]{30,}") && s.get("TELEGRAM_BASE_URL") == null) {
+            warn.add("TELEGRAM_BOT_TOKEN sieht nicht wie ein Bot-Token aus (Form: 123456789:ABC…, von @BotFather).");
+        }
+        int interval = 30;
+        String intervalText = s.get("TELEGRAM_INTERVAL_SECONDS");
+        if (intervalText != null) {
+            try {
+                interval = Integer.parseInt(intervalText);
+                if (interval < 0 || interval > 3600) throw new NumberFormatException();
+            } catch (NumberFormatException e) {
+                interval = 30;
+                warn.add("TELEGRAM_INTERVAL_SECONDS=" + intervalText + " ist ungültig (0–3600 Sekunden). Es gilt 30.");
+            }
+        }
+        this.telegram = new Telegram(botToken, s.get("TELEGRAM_BASE_URL"), interval);
 
         java.util.logging.Level level = java.util.logging.Level.INFO;
         String logLevel = s.get("LOG_LEVEL");
@@ -257,6 +304,11 @@ public final class AppConfig {
                 "# USDA_API_KEY=...",
                 "# Barcode-Suche über Open Food Facts braucht keinen Key (Adresse nur für Tests änderbar)",
                 "# OFF_BASE_URL=https://world.openfoodfacts.org",
+                "",
+                "# --- Telegram (Essensplan zu festen Zeiten zuschicken) ---------------",
+                "# Bot bei @BotFather in Telegram anlegen (/newbot) und den Token hier eintragen.",
+                "# Danach verbindet jeder Nutzer sein Telegram im Profil der App.",
+                "# TELEGRAM_BOT_TOKEN=123456789:ABC...",
                 "",
                 "# --- Protokoll ------------------------------------------------------",
                 "# Log-Level für FitTrack (SEVERE, WARNING, INFO, FINE). Ausgabe zusätzlich in logs/fittrack.*.log",

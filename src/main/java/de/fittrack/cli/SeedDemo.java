@@ -1,5 +1,6 @@
 package de.fittrack.cli;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import de.fittrack.config.AppConfig;
 import de.fittrack.db.Database;
@@ -8,6 +9,7 @@ import de.fittrack.lib.Crypto;
 import de.fittrack.lib.Json;
 import de.fittrack.repository.User;
 import de.fittrack.repository.UserRepository;
+import de.fittrack.service.AvatarService;
 import de.fittrack.service.DemoDataService;
 
 import java.util.List;
@@ -51,6 +53,11 @@ public final class SeedDemo {
         return UserRepository.createUser(email, Crypto.hashPassword(password), profile, Dates.nowIso());
     }
 
+    private static void avatar(long userId, String skin, String hair, String hairColor, String eyes, String background, ObjectNode items) {
+        AvatarService.save(UserRepository.findById(userId), Json.obj("mode", "avatar", "skin", skin, "hair", hair,
+                "hairColor", hairColor, "eyes", eyes, "background", background, "items", items));
+    }
+
     public static void run() throws Exception {
         // Vorhandene Demo-Konten entfernen (eigene Konten bleiben unberührt)
         for (String email : List.of(EMAIL, ADMIN_EMAIL, "lena@fittrack.local", "tom@fittrack.local")) {
@@ -61,14 +68,26 @@ public final class SeedDemo {
         long adminId = createSimpleUser(ADMIN_EMAIL, ADMIN_PASSWORD, "Admin FitTrack", Json.obj());
         UserRepository.setRole(adminId, "admin");
         UserRepository.setAiStatus(adminId, "approved");
-        createSimpleUser("lena@fittrack.local", "Lena1234!", "Lena Beispiel", Json.obj());
-        createSimpleUser("tom@fittrack.local", "Tom12345!", "Tom Test", Json.obj("sex", "male", "heightCm", 184));
+        long lenaId = createSimpleUser("lena@fittrack.local", "Lena1234!", "Lena Beispiel", Json.obj());
+        long tomId = createSimpleUser("tom@fittrack.local", "Tom12345!", "Tom Test", Json.obj("sex", "male", "heightCm", 184));
 
         long userId = UserRepository.createUser(EMAIL, Crypto.hashPassword(PASSWORD), Json.obj(
                 "name", "Alex Demo", "birthDate", "1993-05-14", "sex", "male", "calcBasis", "average", "heightCm", 181,
                 "activityLevel", "light", "nutritionGoal", "lose_slow", "targetWeightKg", 78), Dates.nowIso());
         ObjectNode summary = DemoDataService.seed(userId);
         UserRepository.setAiStatus(userId, "approved");
+
+        // Profilbilder: Der Demo-Nutzer trägt, was seine Serien freigeschaltet haben (14 Tage Tagebuch, 6 Wochen Training),
+        // der Admin hat alle Objekte, Lena und Tom haben einen Avatar ohne Objekte.
+        ObjectNode worn = Json.obj();
+        for (JsonNode item : AvatarService.overview(UserRepository.findById(userId)).get("items")) {
+            boolean wanted = List.of("cap", "sunglasses_fast").contains(item.get("id").asText());
+            if (wanted && item.get("unlocked").asBoolean()) worn.set(item.get("slot").asText(), item.get("id"));
+        }
+        avatar(userId, "s3", "short", "darkbrown", "focused", "sky", worn);
+        avatar(adminId, "s2", "side", "gray", "relaxed", "ink", Json.obj("headwear", "crown", "eyewear", "aviator", "extra", "chain"));
+        avatar(lenaId, "s1", "long", "blond", "lashes", "rose", Json.obj());
+        avatar(tomId, "s5", "curly", "black", "smile", "mint", Json.obj());
 
         System.out.println("Demo-Zugänge angelegt (Zugangsdaten siehe README):");
         System.out.println("  Nutzer (KI freigegeben): " + EMAIL);

@@ -191,7 +191,44 @@ await step('Profil: Sicherheit, QR-Code für die Zwei-Faktor-Einrichtung, Kalend
   await closeModal();
   await page.click('[data-cal="new"]');
   await page.waitForSelector('[data-calendar] .copy-field input');
+  // Telegram-Karte: ohne Bot der Hinweis, mit Bot der Knopf zum Verbinden oder das Formular
+  await page.waitForSelector('[data-telegram] .notice, [data-telegram] [data-tg="connect"], [data-telegram] #tg-form');
   await shot('12-profil');
+});
+
+await step('Profilbild: Avatar gestalten, verdientes Objekt anlegen, Foto zuschneiden, hochladen und löschen', async () => {
+  // Speichern schließt den Dialog; danach baut die App Rahmen und Profilseite neu auf (erst dann geht es weiter)
+  const saveAndWaitForRebuild = async () => {
+    await page.evaluate(() => { document.querySelector('.page').dataset.stale = 'true'; });
+    await page.click('dialog[open] [data-save]');
+    await page.waitForSelector('.page[data-page="profile"]:not([data-stale]) .profile-hero .avatar-svg');
+    if (await page.locator('dialog[open]').count()) throw new Error('Dialog noch offen');
+  };
+  await go('/profile');
+  await page.waitForSelector('.profile-hero .streak-tile');
+  await page.click('.profile-hero .btn[data-act="avatar"]');
+  await page.waitForSelector('dialog[open] .avatar-editor');
+  await page.click('dialog[open] [data-set="hair"][data-value="curly"]');
+  await page.click('dialog[open] [data-set="background"][data-value="mint"]');
+  // Die Beispieldaten enthalten 14 Tage Tagebuch: Die Cap (7 Tage) ist freigeschaltet, die Krone (26 Wochen Training) nicht
+  await page.click('dialog[open] [data-item="cap"]');
+  if (!(await page.locator('dialog[open] [data-item="crown"].locked').count())) throw new Error('Krone sollte gesperrt sein');
+  await shot('13-avatar-editor');
+  await saveAndWaitForRebuild();
+  await page.waitForSelector('.sidebar-user .avatar-svg');
+
+  await page.click('.profile-hero .btn[data-act="avatar"]');
+  await page.click('dialog[open] [data-mode="photo"]');
+  const picture = await page.screenshot(); // irgendein echtes Bild
+  await page.setInputFiles('dialog[open] [data-file]', { name: 'foto.png', mimeType: 'image/png', buffer: picture });
+  await page.waitForSelector('dialog[open] canvas[data-crop]');
+  await page.click('dialog[open] [data-crop-save]');
+  await page.waitForFunction(() => document.querySelector('dialog[open] [data-preview] img')?.naturalWidth === 320);
+  await shot('14-profilfoto');
+  await page.click('dialog[open] [data-photo-delete]');
+  await page.click('dialog[open] [data-confirm]');
+  await page.waitForFunction(() => !document.querySelector('dialog[open] [data-photo-delete]'));
+  await saveAndWaitForRebuild();
 });
 
 await step('KI-Coach ohne Freigabe zeigt den gesperrten Zustand', async () => {

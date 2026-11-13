@@ -3,7 +3,7 @@ import { $, downloadBlob, formValues, html, render } from '../lib/dom.js';
 import { apiUrl, del, get, post, put } from '../lib/api.js';
 import { dateMedium, num, relativeDay } from '../lib/format.js';
 import { loadAiStatus, resetState, state } from '../lib/state.js';
-import { navigate } from '../lib/router.js';
+import { navigate, resolve as renderCurrentPage } from '../lib/router.js';
 import { currentTheme, toggleTheme } from '../lib/theme.js';
 import { logout, mountPage, pageHeader, resetShell } from '../ui/layout.js';
 import { busy, confirmDialog, openModal, showFormError, toast, toastError } from '../ui/feedback.js';
@@ -13,6 +13,9 @@ import { startTour } from '../ui/tour.js';
 import { clearOffline } from '../lib/offline.js';
 import { meter, status } from '../ui/components.js';
 import { icon } from '../ui/icons.js';
+import { avatarView } from '../ui/avatar.js';
+import { daysText, loadRewards, nextItem, weeksText } from '../ui/rewards.js';
+import { renderTelegram } from './profile-telegram.js';
 import { ageOn } from '../../shared/dates.js';
 import { ACTIVITY_LEVELS, CALC_BASES, NUTRITION_GOALS, SEXES } from '../../shared/constants.js';
 
@@ -40,13 +43,59 @@ function aiCard(ai) {
   </section>`;
 }
 
+/** Nächstes Objekt einer Serie mit Fortschritt – oder der Hinweis, dass alles freigeschaltet ist. */
+function nextUnlock(rewards, track, current) {
+  const item = nextItem(rewards, track);
+  if (!item) return html`<span class="tiny muted">${rewards.allUnlocked ? 'Als Admin hast du alle Objekte.' : 'Alle Objekte dieser Serie freigeschaltet.'}</span>`;
+  const goal = track === 'nutrition' ? daysText(item.threshold) : weeksText(item.threshold);
+  return html`<div class="mt-4">${meter((current / item.threshold) * 100, { thin: true, label: `${current} von ${item.threshold}` })}</div>
+    <span class="tiny muted">Nächstes Objekt: <strong>${item.label}</strong> bei ${goal}</span>`;
+}
+
+/** Kopf der Profilseite: Profilbild, Name und die beiden Serien. */
+function heroCard(user, rewards) {
+  const n = rewards.streaks.nutrition;
+  const t = rewards.streaks.training;
+  const unlocked = rewards.items.filter((i) => i.unlocked).length;
+  let foodHint = 'Trag heute etwas ein und starte deine Serie.';
+  if (n.doneToday) foodHint = 'Heute schon eingetragen.';
+  else if (n.current) foodHint = 'Heute noch eintragen, damit die Serie hält.';
+  return html`<section class="card profile-hero">
+    <button type="button" class="avatar-edit" data-act="avatar" aria-label="Profilbild anpassen">
+      ${avatarView(user, { size: 'xl' })}<span class="avatar-edit-badge">${icon('edit', 'icon icon-sm')}</span>
+    </button>
+    <div class="profile-hero-main">
+      <div class="row-between wrap">
+        <div><h2 class="profile-hero-name">${user.profile.name}</h2>
+          <div class="small muted">${unlocked} von ${rewards.items.length} Avatar-Objekten freigeschaltet</div></div>
+        <button type="button" class="btn" data-act="avatar">${icon('edit', 'icon icon-sm')} Profilbild anpassen</button>
+      </div>
+      <div class="streak-tiles">
+        <div class="streak-tile ${n.current ? 'on' : ''}">
+          <span class="streak-tile-head">${icon('utensils', 'icon icon-sm')} Ernährungstagebuch</span>
+          <span class="streak-tile-value tabular">${daysText(n.current)} <small>in Folge</small></span>
+          <span class="small muted">${foodHint} Rekord: ${daysText(n.best)}.</span>
+          ${nextUnlock(rewards, 'nutrition', n.current)}
+        </div>
+        <div class="streak-tile ${t.current ? 'on' : ''}">
+          <span class="streak-tile-head">${icon('dumbbell', 'icon icon-sm')} Training</span>
+          <span class="streak-tile-value tabular">${weeksText(t.current)} <small>in Folge</small></span>
+          <span class="small muted">Diese Woche ${t.daysThisWeek} von ${t.daysPerWeek} Trainingstagen. Rekord: ${weeksText(t.best)}.</span>
+          ${nextUnlock(rewards, 'training', t.current)}
+        </div>
+      </div>
+    </div>
+  </section>`;
+}
+
 export async function profilePage() {
-  const [{ user }, ai] = await Promise.all([get('/profile'), loadAiStatus()]);
+  const [{ user }, ai, rewards] = await Promise.all([get('/profile'), loadAiStatus(), loadRewards()]);
   state.user = user;
   const p = user.profile;
 
   const page = mountPage('profile', html`
     ${pageHeader({ title: 'Profil', lead: 'Deine Angaben bestimmen Kalorienbedarf, Fitnessalter und Trainingsempfehlungen.' })}
+    ${heroCard(user, rewards)}
     <div class="grid grid-2" style="align-items:start">
       <section class="card">
         <div class="card-header"><div><h2>Persönliche Daten</h2><div class="sub">Gewicht trägst du unter Körperdaten ein, damit ein Verlauf entsteht.</div></div></div>
@@ -86,6 +135,7 @@ export async function profilePage() {
 
         <section class="card" data-security>${loadingSmall()}</section>
         <section class="card" data-calendar>${loadingSmall()}</section>
+        <section class="card" data-telegram>${loadingSmall()}</section>
         <section class="card" data-demo>${loadingSmall()}</section>
 
         <section class="card">
@@ -129,10 +179,24 @@ export async function profilePage() {
   const demoBox = $('[data-demo]', page);
   renderSecurity(securityBox);
   renderCalendar(calendarBox);
+  renderTelegram($('[data-telegram]', page), user);
   renderDemo(demoBox, user);
 
   page.addEventListener('click', async (e) => {
     const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'avatar') {
+      // Der Editor wird erst bei Bedarf nachgeladen
+      const { openAvatarEditor } = await import('./avatar-editor.js');
+      openAvatarEditor({
+        user: state.user,
+        rewards: state.rewards ?? rewards,
+        onChange: () => {
+          resetShell(); // Profilbild in der Seitenleiste aktualisieren
+          renderCurrentPage(); // die Seite neu aufbauen, auf der man gerade ist (wie nach einem Theme-Wechsel)
+        },
+      });
+      return;
+    }
     if (act === 'theme') toggleTheme();
     if (act === 'logout') logout();
     if (act === 'email') openEmailModal();

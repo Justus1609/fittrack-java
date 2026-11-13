@@ -122,13 +122,52 @@ MEAL=$(ndjson result "d['plan']['id']")
 req GET "/nutrition/meal-plans/$MEAL/shopping-list"
 [ "$(json "d['itemCount'] > 0")" = "True" ] && ok "Einkaufsliste mit $(json "d['itemCount']") Zutaten" || bad "Einkaufsliste"
 
+section "Profilbild"
+req GET /avatar
+[ "$(json "len(d['items'])")" = "12" ] && ok "12 Avatar-Objekte, Serien: $(json "d['streaks']['nutrition']['current']") Tage, $(json "d['streaks']['training']['current']") Wochen" || bad "GET /avatar"
+req PUT /avatar '{"mode":"avatar","hair":"curly","background":"mint"}'
+[ "$(json "d['user']['avatar']['hair']")" = "curly" ] && ok "Avatar gespeichert" || bad "Avatar speichern"
+req PUT /avatar '{"skin":"gruen"}'
+expect 400 "Unbekannte Hautfarbe abgelehnt"
+req PUT /avatar '{"items":{"headwear":"crown"}}'
+expect 403 "Gesperrtes Objekt abgelehnt"
+PNG=$(python3 -c "
+import base64, struct, zlib
+w = h = 64
+rows = b''.join(b'\x00' + bytes([120, 160, 220]) * w for _ in range(h))
+def chunk(kind, data): return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data) & 0xffffffff)
+png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b'')
+print('data:image/png;base64,' + base64.b64encode(png).decode())")
+req PUT /avatar/photo "{\"image\":\"$PNG\"}"
+[ "$(json "d['user']['avatar']['mode']")" = "photo" ] && ok "Foto hochgeladen" || bad "Foto hochladen"
+req GET /avatar/photo
+expect 200 "Foto abrufen"
+[ "$(header content-type)" = "image/png" ] && ok "Foto als image/png" || bad "Foto als image/png"
+[ "$(header cache-control)" = "no-store" ] && ok "Foto: Cache-Control no-store" || bad "Foto: no-store"
+req PUT /avatar/photo '{"image":"data:image/png;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+"}'
+expect 400 "Text als Bild abgelehnt"
+req DELETE /avatar/photo
+[ "$(json "d['user']['avatar']['mode']")" = "initials" ] && ok "Foto gelöscht" || bad "Foto löschen"
+req GET /avatar/photo
+expect 404 "Kein Foto mehr vorhanden"
+
+section "Telegram"
+req GET /telegram
+[ "$(json "'available' in d and 'times' in d")" = "True" ] && ok "Telegram-Stand (Bot eingerichtet: $(json "d['available']"))" || bad "GET /telegram"
+req PUT /telegram '{"times":{"lunch":"13:15","snack":null}}'
+[ "$(json "d['times']['lunch']")" = "13:15" ] && ok "Essenszeiten gespeichert" || bad "Essenszeiten speichern"
+req PUT /telegram '{"times":{"lunch":"25:99"}}'
+expect 400 "Ungültige Uhrzeit abgelehnt"
+req PUT /telegram '{"enabled":true}'
+expect 400 "Einschalten ohne Verbindung abgelehnt"
+
 section "Sicherheit"
 req GET /profile/security
 [ "$(json "d['recoveryCodes']['remaining']")" = "8" ] && ok "Sicherheitsübersicht" || bad "Sicherheitsübersicht"
 req POST /profile/totp/setup "{\"password\":\"$PASSWORD\"}"
 [[ "$(json "d['otpauthUrl']")" == otpauth://totp/* ]] && ok "TOTP-Einrichtung startet" || bad "TOTP-Einrichtung"
 req GET /profile/export
-for key in bodyMetrics trainingPlans workouts foodLog mealPlans security; do
+for key in avatar telegram bodyMetrics trainingPlans workouts foodLog mealPlans security; do
   [ "$(json "'$key' in d")" = "True" ] && ok "Export enthält $key" || bad "Export enthält $key"
 done
 

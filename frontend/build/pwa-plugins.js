@@ -49,7 +49,13 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   // Dateien mit Hash im Namen ändern sich nie: zuerst aus dem Cache
-  event.respondWith(caches.match(req).then((hit) => hit ?? fetch(req)));
+  if (/\\.[0-9a-f]{8}\\.js$/.test(url.pathname)) {
+    event.respondWith(caches.match(req).then((hit) => hit ?? fetch(req)));
+    return;
+  }
+  // Alles andere (style.css, Icons, Manifest) kann sich mit jedem Update ändern: erst das Netz, offline der Cache.
+  // Sonst zeigte der erste Aufruf nach einem Update die neue Seite mit dem alten Stylesheet.
+  event.respondWith(fetch(req).catch(() => caches.match(req)));
 });
 `;
         compilation.emitAsset('sw.js', new sources.RawSource(code));

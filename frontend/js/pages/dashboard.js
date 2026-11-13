@@ -15,6 +15,8 @@ import { icon } from '../ui/icons.js';
 import { WIDGET_DEFS } from '../widgets/index.js';
 import { bindExplain } from '../ui/explain.js';
 import { startTour, tourSeen } from '../ui/tour.js';
+import { avatarView } from '../ui/avatar.js';
+import { paintStreaks } from '../ui/rewards.js';
 import { todayISO } from '../../shared/dates.js';
 import { DEFAULT_DASHBOARD, WIDGETS } from '../../shared/constants.js';
 
@@ -28,11 +30,14 @@ export async function dashboardPage() {
     ${pageHeader({
       eyebrow: dateLong(today),
       title: `${greeting()}${name ? `, ${name}` : ''}`,
-      actions: html`<button type="button" class="btn" data-edit>${icon('sliders', 'icon icon-sm')} Anpassen</button>`,
+      media: html`<a class="avatar-link" href="#/profile" aria-label="Zum Profil">${avatarView(state.user, { size: 'lg' })}</a>`,
+      actions: html`<a class="streaks streaks-pill" href="#/profile" aria-label="Deine Serien – zum Profil" data-streaks></a>
+        <button type="button" class="btn" data-edit>${icon('sliders', 'icon icon-sm')} Anpassen</button>`,
     })}
     <div data-edit-bar></div>
     <div class="dashboard-grid" data-grid>${loadingBlock('Dashboard wird geladen …')}</div>`);
 
+  paintStreaks();
   const grid = $('[data-grid]', main);
   let data;
   let layout = [];

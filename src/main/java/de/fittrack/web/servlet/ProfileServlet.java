@@ -20,10 +20,12 @@ import de.fittrack.repository.SettingsRepository;
 import de.fittrack.repository.User;
 import de.fittrack.repository.UserRepository;
 import de.fittrack.repository.WorkoutRepository;
+import de.fittrack.service.AvatarService;
 import de.fittrack.service.CalendarService;
 import de.fittrack.service.DemoDataService;
 import de.fittrack.service.SecurityService;
 import de.fittrack.service.UserContext;
+import de.fittrack.service.telegram.TelegramService;
 import de.fittrack.web.support.ApiRequest;
 import de.fittrack.web.support.ApiServlet;
 import de.fittrack.web.support.Cookies;
@@ -178,6 +180,8 @@ public class ProfileServlet extends ApiServlet {
                 "exportedAt", Dates.nowIso(),
                 "account", UserContext.publicUser(user),
                 "dashboardLayout", SettingsRepository.getDashboardLayout(userId),
+                "avatar", AvatarService.exportData(user),
+                "telegram", TelegramService.exportData(userId),
                 "bodyMetrics", Json.arr(MetricRepository.listMetrics(userId)),
                 "trainingPlans", plans,
                 "workouts", Json.arr(WorkoutRepository.listWorkouts(userId, null, null)),

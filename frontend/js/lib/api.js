@@ -22,6 +22,12 @@ export function onUnauthorized(handler) {
   unauthorizedHandler = handler;
 }
 
+/** Wird nach jeder erfolgreichen ändernden Anfrage aufgerufen (z. B. um Serien neu zu laden). */
+let mutationHandler = () => {};
+export function onMutation(handler) {
+  mutationHandler = handler;
+}
+
 export async function api(path, { method = 'GET', body, signal } = {}) {
   let response;
   try {
@@ -44,6 +50,7 @@ export async function api(path, { method = 'GET', body, signal } = {}) {
     if (response.status === 401 && !path.startsWith('/auth/')) unauthorizedHandler();
     throw new ApiError(response.status, data?.error ?? `Fehler ${response.status}`, data?.details);
   }
+  if (method !== 'GET') mutationHandler(path, method);
   return data;
 }
 

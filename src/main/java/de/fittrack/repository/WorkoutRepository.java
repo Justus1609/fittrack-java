@@ -65,6 +65,12 @@ public final class WorkoutRepository {
         return Database.query("SELECT * FROM workouts WHERE " + where + " ORDER BY date ASC, id ASC", WorkoutRepository::map, params.toArray());
     }
 
+    /** Tage mit mindestens einem Training bis einschließlich until, aufsteigend (für die Trainings-Serie). */
+    public static List<String> workoutDays(long userId, String until) {
+        return Database.query("SELECT DISTINCT date FROM workouts WHERE user_id = ? AND date <= ? ORDER BY date",
+                rs -> rs.getString(1), userId, until);
+    }
+
     public static ObjectNode getWorkoutBySession(long userId, long sessionId) {
         return Database.queryOne("SELECT * FROM workouts WHERE user_id = ? AND session_id = ? ORDER BY id LIMIT 1", WorkoutRepository::map, userId, sessionId);
     }

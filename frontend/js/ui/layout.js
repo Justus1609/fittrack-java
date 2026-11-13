@@ -1,6 +1,5 @@
 /** App-Rahmen: Seitenleiste (auf dem Handy: Navigation unten) und Hauptbereich. */
 import { $, html, render } from '../lib/dom.js';
-import { initials } from '../lib/format.js';
 import { state, resetState } from '../lib/state.js';
 import { post } from '../lib/api.js';
 import { navigate } from '../lib/router.js';
@@ -9,6 +8,8 @@ import { destroyCharts } from './charts.js';
 import { icon } from './icons.js';
 import { toastError } from './feedback.js';
 import { clearOffline } from '../lib/offline.js';
+import { avatarView } from './avatar.js';
+import { loadRewards, paintStreaks } from './rewards.js';
 
 const NAV = [
   { key: 'dashboard', href: '#/dashboard', label: 'Dashboard', icon: 'dashboard' },
@@ -39,10 +40,13 @@ function shell() {
           ${NAV.map((n) => html`<a href="${n.href}" data-nav="${n.key}">${icon(n.icon)}<span>${n.label}</span></a>`)}
         </nav>
         <div class="sidebar-footer">
-          <div class="sidebar-user"><span class="avatar" aria-hidden="true">${initials(name)}</span><span>${name}</span></div>
+          <a class="sidebar-user" href="#/profile" aria-label="${name} – zum Profil">
+            ${avatarView(state.user, { size: 'md' })}
+            <span class="sidebar-user-text"><span class="sidebar-user-name">${name}</span><span class="streaks" data-streaks></span></span>
+          </a>
           <nav class="nav" aria-label="Konto">
             ${state.user?.role === 'admin' ? html`<a href="#/admin" class="nav-extra" data-nav="admin">${icon('shield')}<span>Admin</span></a>` : ''}
-            <a href="#/profile" data-nav="profile">${icon('user')}<span>Profil</span></a>
+            <a href="#/profile" data-nav="profile"><span class="nav-avatar">${avatarView(state.user, { size: 'xs' })}</span>${icon('user')}<span>Profil</span></a>
             <a href="#" class="nav-extra" data-action="theme">${icon(currentTheme() === 'dark' ? 'sun' : 'moon')}<span>${currentTheme() === 'dark' ? 'Hell' : 'Dunkel'}</span></a>
             <a href="#" class="nav-extra" data-action="logout">${icon('logout')}<span>Abmelden</span></a>
           </nav>
@@ -70,6 +74,9 @@ export function mountPage(navKey, content) {
     render($('#app'), shell());
     bindShell($('#app'));
     main = $('#main');
+    // Serien in der Seitenleiste: sofort aus dem letzten Stand, dann frisch vom Server
+    paintStreaks();
+    loadRewards().catch(() => { /* ohne Serien weiter */ });
   }
   document.querySelectorAll('[data-nav]').forEach((a) => {
     if (a.dataset.nav === navKey) a.setAttribute('aria-current', 'page');
@@ -96,13 +103,16 @@ export function mountFullPage(content) {
   return $('#app');
 }
 
-export function pageHeader({ eyebrow, title, lead, actions }) {
+export function pageHeader({ eyebrow, title, lead, actions, media }) {
   return html`
     <header class="page-header">
-      <div>
-        ${eyebrow ? html`<div class="eyebrow">${eyebrow}</div>` : ''}
-        <h1>${title}</h1>
-        ${lead ? html`<p class="lead">${lead}</p>` : ''}
+      <div class="page-header-main">
+        ${media ?? ''}
+        <div>
+          ${eyebrow ? html`<div class="eyebrow">${eyebrow}</div>` : ''}
+          <h1>${title}</h1>
+          ${lead ? html`<p class="lead">${lead}</p>` : ''}
+        </div>
       </div>
       ${actions ? html`<div class="page-actions">${actions}</div>` : ''}
     </header>`;

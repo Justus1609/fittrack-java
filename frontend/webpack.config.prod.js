@@ -8,10 +8,11 @@ export default merge(common, {
   optimization: {
     runtimeChunk: 'single',
   },
-  // Chart.js macht den Großteil des Bundles aus; für eine lokal genutzte App unkritisch
+  // Chart.js macht den Großteil des Bundles aus, dazu kommen die Zeichnungen des Avatars;
+  // für eine lokal genutzte App unkritisch
   performance: {
-    maxAssetSize: 400 * 1024,
-    maxEntrypointSize: 400 * 1024,
+    maxAssetSize: 450 * 1024,
+    maxEntrypointSize: 450 * 1024,
   },
   plugins: [
     new CopyPlugin({

@@ -263,3 +263,33 @@ EMPFOHLENE REIHENFOLGE
 Zuerst die kleinen, sicheren Punkte mit großer Wirkung:
 1, 3, 5, 6, 7, 18, 24, 27, 28, 35 – danach der Browser-Test (2).
 Die großen Umbauten (16, 23, 25, 29) einzeln entscheiden.
+
+
+UMSETZUNGSSTAND (12.11.2026)
+----------------------------
+
+Gegen den Code geprüft. Umgesetzt sind alle Punkte außer den vier großen Umbauten:
+
+  1  Git, Lizenz, CI (.github/workflows/ci.yml)      19  RequestCache pro Anfrage
+  2  Browser-Test                                     20  HttpClients.close, Treiber abmelden
+  3  tools/e2e.sh                                     21  Schreibsperre dokumentiert (Database)
+  4  frontend/ ist maßgeblich (README)                22  queryOne meldet mehrere Zeilen
+  5  context.xml, Fehlerseiten                        24  tryLock pro Stream, Abbruch auf FINE
+  6  StaticCacheFilter, vorkomprimierte Dateien       26  Validate mit sprechenden Regeln
+  7  Prüfung der Konfiguration beim Start             27  Hilfen zentral in Js
+  8  docs/betrieb.md (RemoteIpValve, Proxy)           28  toter Code entfernt
+  9  cli/Backup, cli/ImportNodeData, tools/backup.sh  30  Constants.copyOf
+ 10  BuildInfo in /api/health und Admin-Bereich       31  NaN wird null, Json.obj geprüft
+ 11  Profil dev (Cargo)                               32  scrypt-Warteschlange mit Timeout, 503
+ 12  logging.properties, LOG_LEVEL                    33  ErrorServlet fängt auch Errors
+ 13  docs/openapi.yaml (84 Endpunkte)                 34  Sec-Fetch-Site, Permissions-Policy,
+ 14  docs/architektur-entscheidungen.md                   Max-Age, Limit pro Konto
+ 15  docs/filterkette.md                              35  Tests ergänzt (108 insgesamt)
+ 17  docs/betrieb.md (Jakarta)                        36  Enforcer, JaCoCo, SpotBugs, Profile
+ 18  Transaktionen in den Services
+
+Bewusst offen (jeweils begründet in docs/architektur-entscheidungen.md):
+ 16  WAR-Größe (SDK ersetzen, Treiber auslagern)
+ 23  asynchrone Servlets für das Streaming
+ 25  Records statt ObjectNode
+ 29  Instanzen statt statischer Singletons
