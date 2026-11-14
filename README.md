@@ -19,7 +19,7 @@ Maven muss nicht installiert sein, der Maven Wrapper (`./mvnw`) lädt Maven 3.9.
 
 ```bash
 cd fittrack-java
-./mvnw clean package                                   # baut target/fittrack-java.war (inkl. 139 Tests)
+./mvnw clean package                                   # baut target/fittrack-java.war (inkl. 162 Tests)
 cp target/fittrack-java.war ~/Server/apache-tomcat-9.0.123/webapps/
 ~/Server/apache-tomcat-9.0.123/bin/startup.sh
 open http://localhost:8080/fittrack-java/
@@ -74,6 +74,7 @@ Einstellungen stehen in `~/.fittrack/fittrack.properties` (Zeilen `SCHLÜSSEL=We
 | `AI_DAILY_LIMIT` | `20` | Plan-Generierungen pro Nutzer und Tag |
 | `USDA_API_KEY` | – | USDA FoodData Central aktivieren (kostenlos: fdc.nal.usda.gov/api-key-signup) |
 | `TELEGRAM_BOT_TOKEN` | – | Telegram-Bot einrichten (Token von @BotFather), siehe [Essensplan per Telegram](#essensplan-per-telegram) |
+| `WEATHER_ENABLED` | `true` | Wetter für Trainingspläne (Open-Meteo, kostenlos, ohne Key). `false` = keine Anfragen ins Internet |
 | `MOCK_AI_DELAY_MS` | `600` | Künstliche Wartezeit des Vorlagen-Generators |
 | `LOG_LEVEL` | `INFO` | `SEVERE`, `WARNING`, `INFO`, `FINE`. FitTrack schreibt zusätzlich nach `logs/fittrack.JJJJ-MM-TT.log` |
 
@@ -150,13 +151,77 @@ Objekte für den Avatar schalten Nutzer mit zwei Serien frei:
 | Serie | Was zählt | Objekte (nötige Länge) |
 |---|---|---|
 | Ernährungstagebuch | Tage in Folge mit mindestens einem Eintrag | Runde Brille (3), Cap (7), Mütze (14), Kochmütze (30), Pilotenbrille (60), Goldkette (100) |
-| Training | Wochen in Folge (Montag bis Sonntag) mit mindestens 2 Trainingstagen | Stirnband (1), Handtuch (2), Schnelle Sonnenbrille (4), Medaille (8), Kopfhörer (12), Krone (26) |
+| Training | Wochen in Folge (Montag bis Sonntag) mit mindestens 2 Trainingstagen | Stirnband (1), Handtuch (2), Schnelle Sonnenbrille (4), Hintergrund Neon-Lime (6), Medaille (8), Kopfhörer (12), Krone (26) |
 
 Der laufende Tag bzw. die laufende Woche darf noch offen sein, ohne dass die Serie reißt. Ein freigeschaltetes
 Objekt bleibt erhalten, auch wenn die Serie später endet; nur „Alle Daten zurücksetzen“ im Profil nimmt es wieder.
 **Admins haben sofort alle Objekte.** Regeln und Schwellen stehen in `domain/AvatarCatalog.java`, die Zeichnungen
 in `frontend/js/ui/avatar.js`; `AvatarCatalogTest` hält beide zusammen. Die Demo-Konten haben bereits Avatare
 (der Demo-Nutzer mit Cap und Sonnenbrille aus seinen Serien, der Admin mit Krone).
+
+---
+
+## Krafttraining, Trinken und Rezepte aus dem Kühlschrank
+
+**Krafttraining mit Sätzen** (*Training → Training eintragen*, Sportart Krafttraining, oder beim Abhaken einer
+Krafteinheit im Plan): Übungen mit Sätzen, Wiederholungen und Gewicht (0 = Körpergewicht). Wer eine bekannte Übung
+wählt, bekommt die Sätze vom letzten Mal vorgeschlagen; „+2,5 kg“ erhöht alle Sätze. Steht im Plan z. B.
+„Kniebeugen 3 × 12“, sind die Sätze schon vorbereitet. Unter *Training → Kraft-Fortschritt* zeigt FitTrack je Übung
+das geschätzte Maximalgewicht für eine Wiederholung (Epley: Gewicht × (1 + Wdh./30), nur Sätze bis 12 Wiederholungen),
+den schwersten Satz und das Volumen. Die Übungen liegen verschlüsselt im Training; der KI-Coach sieht sie mit.
+
+**Trinken und Koffein** (*Ernährung → Tagebuch → Trinken* und Dashboard-Widget „Trinken“): Wasser, Kaffee, Espresso, Tee
+usw. mit einem Tipp eintragen. Tagesziel: 30 ml je kg Körpergewicht (mindestens 1,5 l) plus 0,5 l je Trainingsstunde
+(absolvierte und für heute geplante Einheiten). Kaffee und Tee zählen mit. Koffein wird summiert; über 400 mg am Tag
+(Richtwert der EFSA für gesunde Erwachsene) gibt es eine Warnung. Für koffeinhaltige Getränke ab 15 Uhr oder wenn um
+23 Uhr rechnerisch noch mindestens 50 mg wirken (Halbwertszeit 5 Stunden), erscheint ein Hinweis zum Schlaf.
+Richtwerte und Grenzen stehen in `service/DrinkService.java`.
+
+**Rezepte aus dem Kühlschrank** (*Ernährung → Kühlschrank*): Vorhandene Zutaten antippen (sie bleiben verschlüsselt
+im Profil gespeichert), Mahlzeit wählen, „Rezepte vorschlagen“. FitTrack rechnet aus, was heute noch offen ist
+(Tagesziel minus Gegessenes für Kalorien, Eiweiß, Kohlenhydrate und Fett) und gibt der Mahlzeit ihren Anteil davon –
+verteilt auf die Mahlzeiten, die heute noch keinen Eintrag haben. Mit KI-Freigabe erfindet Claude drei Gerichte aus den
+Zutaten (Structured Output, nur Lebensmittel der Datenbank); sonst wählt FitTrack passende Rezepte aus der
+Rezeptdatenbank (mindestens die Hälfte der Zutaten vorhanden) und baut eine „Resteküche“ nur aus Vorhandenem. In beiden
+Fällen rechnet der Server die Nährwerte nach, skaliert die Portionen auf das Mahlzeitenziel und markiert Zutaten als
+vorhanden, Vorrat (Öl, Brühe, Sojasoße) oder Einkauf. Ist das Kalorienziel schon erreicht, gibt es nur leichte,
+eiweißreiche Ideen um 150 kcal. „Ins Tagebuch“ übernimmt ein Rezept mit allen Mengen.
+
+---
+
+## Mahlzeit per Foto
+
+*Ernährung → Hinzufügen → Foto*: Teller fotografieren (auf dem Handy öffnet sich die Kamera) oder ein Bild wählen,
+optional einen Hinweis geben („halbe Portion“). Der Browser verkleinert das Foto auf höchstens 1.280 Pixel (meist
+150–400 KB), Claude erkennt Gericht, Bestandteile und Mengen. Wie beim Freitext gilt „KI wählt, Server rechnet“:
+Erlaubt sind nur Lebensmittel der Datenbank (Structured Output mit `foodId` als Enum), die Nährwerte rechnet der Server.
+Die Vorschau zeigt Gericht, Mengen (änderbar) und was nicht zugeordnet werden konnte; gespeichert wird erst nach
+„Übernehmen“. Das Foto wird nirgends gespeichert, auch nicht im Log. Die Fotoerkennung braucht KI-Freigabe und
+API-Key (ein Stichwort-Abgleich ist bei Bildern nicht möglich); sie zählt zum Tokenbudget (meist 6.000–8.000 Tokens
+pro Foto, im Admin-Bereich als „Foto-Erkennung“).
+
+## Trainingsplan und Wetter
+
+Beim Erstellen eines Plans wählt man unter *3. Wo trainierst du?* „Drinnen & draußen“, „Nur draußen“ oder
+„Nur drinnen“ und für draußen einen Ort (Suche oder eigener Standort). Wetterdaten kommen von
+[Open-Meteo](https://open-meteo.com/) (kostenlos, ohne Key, CC BY 4.0). An Open-Meteo gehen nur auf 0,1° gerundete
+Koordinaten (rund 10 km), kein Name und kein Konto; der Ort liegt verschlüsselt im Profil.
+
+Eine Vorhersage gibt es nur für 16 Tage, ein Ziel kann aber Monate entfernt sein. Deshalb drei Stufen:
+
+| Zeitraum | Was FitTrack macht |
+|---|---|
+| Nächste 7 Tage | Plan wird angepasst. *Drinnen & draußen*: Lauf-, Rad- und Gehen-Einheiten bei schlechtem Wetter nach drinnen (Laufband, Rolle) und zurück, wenn es besser wird. *Nur draußen*: Einheit auf den freien Tag derselben Woche mit dem besten Wetter verschieben (harte Einheiten nicht neben andere harte, nicht vor dem Wettkampf). |
+| Tag 8–16 | Nur Anzeige als Tendenz; so weit voraus ist die Vorhersage zu unsicher zum Umplanen. |
+| Danach | Erfahrungswerte: Wetter derselben Kalenderwoche in den letzten drei Jahren (ERA5-Archiv von Open-Meteo), z. B. „an 5 von 7 Tagen draußen möglich, Ø 4 °C“. Die KI bekommt sie beim Erstellen je Monat mit; bei „Nur draußen“ warnt FitTrack, wenn viele Wochen erfahrungsgemäß wechselhaft sind. |
+
+Geprüft wird beim Erstellen und Neuplanen, über „Jetzt prüfen“ und automatisch alle 3 Stunden; die Tage rücken also
+laufend in die Anpassung nach. Mit verbundenem Telegram kommt eine Nachricht, wenn sich etwas ändert. Erledigte,
+ausgelassene und von Hand verschobene Einheiten sowie Wettkämpfe bleiben unverändert. „Schlecht für draußen“ heißt:
+Gewitter, Eisregen, kräftiger Regen (Laufen ab 8 mm, Rad ab 4 mm bei mindestens 50 % Wahrscheinlichkeit), Sturmböen
+(Laufen ab 65, Rad ab 50 km/h), Hitze ab 32 °C oder Frost ab −8 °C; Rad zusätzlich Schnee. Die Regeln stehen in
+`service/WeatherService.java`, die Planlogik in `service/PlanWeatherService.java`. Den Trainingsort eines Plans kann
+man in der *Übersicht* ändern, den einer Einheit beim Bearbeiten.
 
 ---
 
@@ -175,6 +240,13 @@ Gericht, Zutaten mit Mengen, Kalorien und Nährwerte, formatiert für Telegram.
 öffnen und auf **Start** tippen. Danach die Essenszeiten festlegen, „Essensplan per Telegram schicken“ einschalten
 und speichern. „Testnachricht schicken“ zeigt sofort, wie eine Mahlzeit aussieht. `/stop` im Chat pausiert die Nachrichten.
 
+**Fragen an den KI-Coach:** Jede andere Nachricht an den Bot beantwortet derselbe KI-Coach wie in der App – mit den
+eigenen Trainings-, Körper- und Ernährungsdaten, derselben Admin-Freigabe und demselben Tokenlimit (ohne API-Key der
+Demo-Coach). Während Claude arbeitet, zeigt Telegram „schreibt …“. Folgefragen funktionieren, weil FitTrack sich die
+letzten Nachrichten 30 Minuten lang merkt (nur im Arbeitsspeicher); `/neu` beginnt ein neues Gespräch, `/hilfe` zeigt
+die Befehle. Änderungsvorschläge zum Bestätigen per Klick gibt es nur in der App; in Telegram nennt der Coach, wo man
+die Änderung macht. Höchstens 20 Fragen in 10 Minuten.
+
 Gut zu wissen:
 
 - Nachrichten kommen nur, solange FitTrack läuft. War es zur Essenszeit aus, wird bis zu 30 Minuten nachgeholt.
@@ -183,8 +255,9 @@ Gut zu wissen:
 - Der Verbindungslink gilt 15 Minuten und einmal; gespeichert wird nur sein HMAC, die Chat-ID liegt verschlüsselt vor.
 - Der Bot-Token verlässt den Server nur in Richtung Telegram und steht in keinem Log. Die Nachrichten selbst laufen
   über die Server von Telegram und sind dort nicht Ende-zu-Ende-verschlüsselt; deshalb schaltet jeder Nutzer die Funktion selbst ein.
-- FitTrack holt neue Nachrichten an den Bot ab (`getUpdates`), statt sie sich zustellen zu lassen (Webhook):
-  Ein Webhook bräuchte eine öffentlich erreichbare HTTPS-Adresse.
+- FitTrack holt neue Nachrichten an den Bot per Long-Polling ab (`getUpdates`, Fragen kommen sofort an), statt sie
+  sich zustellen zu lassen (Webhook): Ein Webhook bräuchte eine öffentlich erreichbare HTTPS-Adresse. Deshalb darf
+  derselbe Bot-Token nicht gleichzeitig in einer zweiten FitTrack-Installation laufen.
 
 ---
 
@@ -215,7 +288,7 @@ Zurückspielen einer Sicherung und alle Einzelheiten: [docs/betrieb.md](docs/bet
 
 | Datei | Inhalt |
 |---|---|
-| [docs/openapi.yaml](docs/openapi.yaml) | API-Referenz mit allen 95 Endpunkten (OpenAPI 3.0), anzusehen z. B. in editor.swagger.io |
+| [docs/openapi.yaml](docs/openapi.yaml) | API-Referenz mit allen 109 Endpunkten (OpenAPI 3.0), anzusehen z. B. in editor.swagger.io |
 | [docs/architektur-entscheidungen.md](docs/architektur-entscheidungen.md) | Warum Servlets ohne Framework, SQLite mit Schreibsperre, `ObjectNode`, SDK, Streaming mit Lebenszeichen |
 | [docs/filterkette.md](docs/filterkette.md) | Der Weg einer Anfrage durch die neun Filter, mit Diagrammen |
 | [docs/betrieb.md](docs/betrieb.md) | HTTPS und Reverse Proxy (`RemoteIpValve`), Sicherung, Datenübernahme, Protokoll, Umstieg auf Tomcat 10/11 |
@@ -253,7 +326,7 @@ fittrack-java/
     │   └── cli/                      SeedDemo, MakeAdmin, Backup, ImportNodeData
     ├── main/resources/               schema.sql, constants.json, food/ (Lebensmittel, Rezepte, Wörterbuch)
     ├── main/webapp/                  gebautes Frontend + WEB-INF/web.xml (Filter-Reihenfolge, Fehlerseite)
-    └── test/                         JUnit 5 (139 Tests) mit Embedded Tomcat und nachgebauten APIs
+    └── test/                         JUnit 5 (162 Tests) mit Embedded Tomcat und nachgebauten APIs
 ```
 
 Die Filter-Reihenfolge steht in `web.xml`, weil sie bei `@WebFilter` laut Spezifikation nicht festgelegt ist.
@@ -262,7 +335,7 @@ Die Filter-Reihenfolge steht in `web.xml`, weil sie bei `@WebFilter` laut Spezif
 
 ## Tests
 
-`./mvnw test` führt 139 Tests aus. Jede Testklasse läuft in einer eigenen JVM mit eigenem Master-Key und
+`./mvnw test` führt 162 Tests aus. Jede Testklasse läuft in einer eigenen JVM mit eigenem Master-Key und
 eigener Datenbank. Umgebungsvariablen wie ein echter API-Key werden ignoriert, es geht keine Anfrage nach außen.
 
 | Testklasse | Inhalt (Port von …) |
@@ -278,7 +351,10 @@ eigener Datenbank. Umgebungsvariablen wie ein echter API-Key werden ignoriert, e
 | `CliTest` | Demo-Daten und Admin-Werkzeug |
 | `DataToolsTest` | Sicherung und Übernahme der Node-Daten (falscher Schlüssel, vorhandene Konten, Einstellungen bleiben) |
 | `FeaturesApiTest`, `SecurityApiTest`, `LoginLimitTest`, `RobustnessTest`, `NdjsonStreamTest`, `TotpTest` | Erweiterungen, Zwei-Faktor-Anmeldung, Limits pro Konto, Transaktionen, Streaming und Abbruch |
+| `TelegramCoachTest` | Fragen an den KI-Coach über Telegram (nachgebaute Claude- und Bot-API): Antwort mit Formatierung, ohne Vorschlagskarten, Gesprächsverlauf und `/neu`, Freigabe, Fehler, fremde Chats |
 | `TelegramApiTest` | Essensplan per Telegram gegen eine nachgebaute Bot-API: Verbinden per Einmal-Link, Versand zur Essenszeit (genau einmal, Nachholfrist), `/stop`, blockierter Bot, Maskierung der Texte |
+| `StrengthApiTest`, `DrinksApiTest`, `FridgeApiTest` | Krafttraining (Sätze, „letztes Mal“, 1RM, Plan-Einheiten), Trinkziel und Koffein-Hinweise, Kühlschrank-Rezepte nach offenen Nährwerten (Claude-Variante in `ClaudeApiTest`) |
+| `WeatherApiTest` | Trainingsort und Wetter gegen ein nachgebautes Open-Meteo: drinnen bei Gewitter und zurück, Verschieben bei „nur draußen“, Tendenz ab Tag 8, von Hand verschobene Einheiten, Erfahrungswerte, Ortssuche, Fehler. Fotoerkennung (Bild an Claude, Prüfungen) in `ClaudeApiTest` |
 | `AvatarApiTest`, `StreaksTest`, `AvatarCatalogTest` | Profilbild: Avatar speichern, Foto-Prüfung (nur echte Bilder), Objekte per Serie und für Admins, Serien aus Kalendertagen, Abgleich mit dem Frontend |
 
 Die Referenzdaten (`src/test/resources/node-golden.json`, `node-crypto-vectors.json`) wurden mit den Skripten in

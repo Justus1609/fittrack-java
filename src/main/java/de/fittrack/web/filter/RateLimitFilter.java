@@ -90,7 +90,7 @@ public class RateLimitFilter extends HttpFilter {
         boolean read = method.equals("GET") || method.equals("HEAD");
         if (method.equals("POST") && AUTH_PATHS.contains(path)) auth.check(req);
         else if (method.equals("POST") && path.equals("/ai/chat")) chat.check(req);
-        else if (method.equals("POST") && (path.equals("/nutrition/parse") || path.equals("/ai/briefing"))) aiSmall.check(req);
+        else if (method.equals("POST") && (path.equals("/nutrition/parse") || path.equals("/ai/briefing") || path.equals("/nutrition/fridge/suggest") || path.equals("/nutrition/photo"))) aiSmall.check(req);
         else if (read && (path.equals("/nutrition/foods/search") || path.startsWith("/nutrition/foods/barcode/"))) search.check(req);
         else if (read && path.startsWith("/calendar/")) calendar.check(req);
         else if (method.equals("POST") && (path.equals("/telegram/test") || path.equals("/telegram/link"))) telegram.check(req);

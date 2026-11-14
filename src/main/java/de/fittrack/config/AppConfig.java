@@ -48,6 +48,7 @@ public final class AppConfig {
     public final Ai ai;
     public final Food food;
     public final Telegram telegram;
+    public final Weather weather;
     /** Log-Level für de.fittrack (LOG_LEVEL: SEVERE, WARNING, INFO, FINE, …; Standard INFO). */
     public final java.util.logging.Level logLevel;
     /** Hinweise zu ungültigen Einstellungen (beim Start geloggt und im Admin-Bereich angezeigt). */
@@ -145,6 +146,25 @@ public final class AppConfig {
         }
     }
 
+    /**
+     * Wetter (Open-Meteo): Vorhersage, Klimawerte und Ortssuche, kostenlos und ohne Key.
+     * baseUrl ersetzt nur in Tests alle drei Adressen (nachgebauter Server).
+     */
+    public static final class Weather {
+        public final boolean enabled;
+        public final String baseUrl;
+
+        Weather(boolean enabled, String baseUrl) {
+            this.enabled = enabled;
+            this.baseUrl = baseUrl;
+        }
+
+        @Override
+        public String toString() {
+            return "Weather{enabled=" + enabled + "}";
+        }
+    }
+
     private AppConfig(Path home, Path configFile, Settings s) {
         java.util.List<String> warn = new java.util.ArrayList<>();
         this.home = home;
@@ -208,6 +228,7 @@ public final class AppConfig {
             }
         }
         this.telegram = new Telegram(botToken, s.get("TELEGRAM_BASE_URL"), interval);
+        this.weather = new Weather(s.bool("WEATHER_ENABLED", true, warn), s.get("WEATHER_BASE_URL"));
 
         java.util.logging.Level level = java.util.logging.Level.INFO;
         String logLevel = s.get("LOG_LEVEL");
@@ -309,6 +330,11 @@ public final class AppConfig {
                 "# Bot bei @BotFather in Telegram anlegen (/newbot) und den Token hier eintragen.",
                 "# Danach verbindet jeder Nutzer sein Telegram im Profil der App.",
                 "# TELEGRAM_BOT_TOKEN=123456789:ABC...",
+                "",
+                "# --- Wetter (Open-Meteo, kostenlos und ohne Key) --------------------",
+                "# Trainingspläne für draußen prüfen die Vorhersage der nächsten 16 Tage.",
+                "# Ausschalten, wenn der Server keine Anfragen ins Internet schicken soll:",
+                "# WEATHER_ENABLED=true",
                 "",
                 "# --- Protokoll ------------------------------------------------------",
                 "# Log-Level für FitTrack (SEVERE, WARNING, INFO, FINE). Ausgabe zusätzlich in logs/fittrack.*.log",

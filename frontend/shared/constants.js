@@ -67,6 +67,13 @@ export const SESSION_STATUS = {
   skipped: 'Ausgelassen',
 };
 
+/** Wo trainiert wird (Trainingsplan): bei „draußen“ prüft FitTrack das Wetter. */
+export const TRAINING_PLACES = {
+  both: 'Drinnen & draußen',
+  outdoor: 'Nur draußen',
+  indoor: 'Nur drinnen',
+};
+
 export const TRAINING_GOALS = {
   '5k': { label: '5 km Lauf', family: 'run', defaultWeeks: 8, raceKm: 5 },
   '10k': { label: '10 km Lauf', family: 'run', defaultWeeks: 10, raceKm: 10 },
@@ -122,6 +129,7 @@ export const WIDGETS = {
   weight: { title: 'Gewicht', sizes: ['s', 'm', 'l'] },
   'fitness-age': { title: 'Fitnessalter', sizes: ['s', 'm'] },
   macros: { title: 'Makros heute', sizes: ['m', 'l'] },
+  drinks: { title: 'Trinken', sizes: ['s', 'm'] },
   sleep: { title: 'Schlaf', sizes: ['s', 'm'] },
   'resting-hr': { title: 'Ruhepuls & HRV', sizes: ['s', 'm'] },
   steps: { title: 'Schritte', sizes: ['s', 'm'] },
@@ -139,6 +147,7 @@ export const DEFAULT_DASHBOARD = [
   { id: 'weight', size: 'm' },
   { id: 'fitness-age', size: 's' },
   { id: 'macros', size: 'm' },
+  { id: 'drinks', size: 's' },
   { id: 'sleep', size: 's' },
   { id: 'resting-hr', size: 's' },
   { id: 'steps', size: 's' },

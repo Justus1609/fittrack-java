@@ -52,6 +52,8 @@ public interface PlanProvider {
         public List<String> feedback = List.of();
         /** Bisheriger Verlauf beim Neuplanen (Replan), als kurze Stichpunkte für den Prompt. */
         public List<String> context = List.of();
+        /** Trainingsort und Erfahrungswerte zum Wetter (Stichpunkte für den Prompt). */
+        public List<String> environment = List.of();
         public long maxTokens;
         /** Nur Essenspläne mit KI: erlaubte Lebensmittel und Aufteilung der Mahlzeiten. */
         public List<ObjectNode> foods = List.of();
@@ -64,6 +66,7 @@ public interface PlanProvider {
             o.signal = signal;
             o.feedback = feedback;
             o.context = context;
+            o.environment = environment;
             o.maxTokens = maxTokens;
             o.foods = foods;
             o.split = split;

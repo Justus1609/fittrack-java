@@ -6,10 +6,13 @@ import de.fittrack.db.Database;
 import de.fittrack.lib.Crypto;
 import de.fittrack.repository.LoginChallengeRepository;
 import de.fittrack.repository.SessionRepository;
+import de.fittrack.service.PlanWeatherService;
+import de.fittrack.service.WeatherService;
 import de.fittrack.service.ai.ClaudeProvider;
 import de.fittrack.service.food.OpenFoodFactsProvider;
 import de.fittrack.service.food.UsdaProvider;
 import de.fittrack.service.telegram.TelegramClient;
+import de.fittrack.service.telegram.TelegramCoach;
 import de.fittrack.service.telegram.TelegramService;
 import de.fittrack.web.support.NdjsonStream;
 
@@ -65,6 +68,16 @@ public class AppLifecycleListener implements ServletContextListener {
         }, 1, 1, TimeUnit.HOURS);
         // Vergleichs-Hash für Logins mit unbekannter E-Mail vorab berechnen (gleiche Antwortzeit ab dem ersten Login)
         scheduler.execute(Crypto::dummyHash);
+        // Wetter: Trainingspläne für draußen alle 3 Stunden gegen die Vorhersage prüfen (erster Lauf nach 2 Minuten)
+        if (config.weather.enabled) {
+            scheduler.scheduleWithFixedDelay(() -> {
+                try {
+                    PlanWeatherService.refreshAll();
+                } catch (RuntimeException e) {
+                    LOG.log(Level.WARNING, "[Wetter] Prüfung der Trainingspläne fehlgeschlagen", e);
+                }
+            }, 2 * 60, 3 * 60 * 60, TimeUnit.SECONDS);
+        }
 
         // Telegram (eigener Thread, damit eine hängende Verbindung die Wartung nicht aufhält):
         // regelmäßig eingehende Nachrichten abholen und fällige Mahlzeiten verschicken
@@ -75,6 +88,8 @@ public class AppLifecycleListener implements ServletContextListener {
                 return t;
             });
             telegram.scheduleWithFixedDelay(TelegramService::tick, 5, config.telegram.intervalSeconds, TimeUnit.SECONDS);
+            // Nachrichten an den Bot (Verbinden, Befehle, Fragen an den Coach) sofort abholen
+            TelegramService.startPolling();
         }
 
         LOG.info("[FitTrack] Version " + BuildInfo.VERSION + (BuildInfo.COMMIT != null ? " (" + BuildInfo.COMMIT + ")" : "")
@@ -89,11 +104,14 @@ public class AppLifecycleListener implements ServletContextListener {
     public void contextDestroyed(ServletContextEvent event) {
         if (scheduler != null) scheduler.shutdownNow();
         if (telegram != null) telegram.shutdownNow();
+        TelegramService.stopPolling();
+        TelegramCoach.shutdown();
         TelegramClient.shutdown();
         NdjsonStream.shutdown();
         ClaudeProvider.shutdown();
         UsdaProvider.shutdown();
         OpenFoodFactsProvider.shutdown();
+        WeatherService.shutdown();
         Database.close();
         ClassLoader own = Thread.currentThread().getContextClassLoader();
         for (Driver driver : Collections.list(DriverManager.getDrivers())) {

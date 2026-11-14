@@ -18,7 +18,7 @@ const STATUS = {
   rejected: ['critical', 'Abgelehnt'],
   revoked: ['critical', 'Entzogen'],
 };
-const KIND_LABEL = { training_plan: 'Trainingspläne', meal_plan: 'Essenspläne', chat: 'KI-Coach', briefing: 'Kurzmeldung', food_parse: 'Freitext-Tagebuch' };
+const KIND_LABEL = { training_plan: 'Trainingspläne', meal_plan: 'Essenspläne', chat: 'KI-Coach', briefing: 'Kurzmeldung', food_parse: 'Freitext-Tagebuch', fridge: 'Kühlschrank-Rezepte', food_photo: 'Foto-Erkennung' };
 
 function uptime(seconds) {
   const d = Math.floor(seconds / 86400);

@@ -33,6 +33,7 @@ public final class Constants {
     public static final ObjectNode SPORTS = (ObjectNode) ALL.get("SPORTS");
     public static final ObjectNode INTENSITIES = (ObjectNode) ALL.get("INTENSITIES");
     public static final ObjectNode SESSION_STATUS = (ObjectNode) ALL.get("SESSION_STATUS");
+    public static final ObjectNode TRAINING_PLACES = (ObjectNode) ALL.get("TRAINING_PLACES");
     public static final ObjectNode TRAINING_GOALS = (ObjectNode) ALL.get("TRAINING_GOALS");
     public static final ObjectNode LEVELS = (ObjectNode) ALL.get("LEVELS");
     public static final ObjectNode MEALS = (ObjectNode) ALL.get("MEALS");

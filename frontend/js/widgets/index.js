@@ -56,7 +56,7 @@ const LOAD_LEVEL = { good: 'good', info: 'warning', warning: 'warning', critical
 export const WIDGET_DEFS = {
   // Tägliche Kurzmeldung des Coaches (F10): regelbasiert, auf Wunsch von Claude formuliert
   briefing: {
-    icon: 'sparkles',
+    icon: 'message',
     href: '/coach',
     render(d, size) {
       const b = d.briefing;
@@ -67,8 +67,8 @@ export const WIDGET_DEFS = {
           ? html`<p class="briefing-text">${b.text}</p>`
           : html`<ul class="briefing-parts">${parts.map((p) => html`<li class="status-${p.level === 'info' ? 'neutral' : p.level}">${icon(BRIEFING_LEVEL[p.level] ?? 'info', 'icon icon-sm')}<span>${p.text}</span></li>`)}</ul>`}
         <div class="row-between wrap tiny muted">
-          <span>${b.source === 'ai' ? html`${icon('sparkles', 'icon icon-sm')} Von der KI formuliert` : 'Aus deinen Daten zusammengestellt'}</span>
-          ${b.source !== 'ai' && b.aiAvailable && size !== 's' ? html`<button type="button" class="btn btn-ghost btn-sm" data-briefing-ai>${icon('sparkles', 'icon icon-sm')} Von der KI formulieren lassen</button>` : ''}
+          <span>${b.source === 'ai' ? 'Von der KI formuliert' : 'Aus deinen Daten zusammengestellt'}</span>
+          ${b.source !== 'ai' && b.aiAvailable && size !== 's' ? html`<button type="button" class="btn btn-ghost btn-sm" data-briefing-ai>Von der KI formulieren lassen</button>` : ''}
         </div>`;
     },
   },
@@ -147,7 +147,7 @@ export const WIDGET_DEFS = {
       const { today, upcoming, activePlans } = d.training;
       if (!activePlans) {
         return html`<div class="stack"><p class="muted">Du hast noch keinen Trainingsplan.</p>
-          <a class="btn btn-primary btn-sm" href="#/training/new" style="align-self:flex-start">${icon('sparkles', 'icon icon-sm')} Plan erstellen</a></div>`;
+          <a class="btn btn-primary btn-sm" href="#/training/new" style="align-self:flex-start">Plan erstellen</a></div>`;
       }
       if (!today.length) {
         const next = upcoming[0];
@@ -167,7 +167,7 @@ export const WIDGET_DEFS = {
       const w = d.nutrition.week;
       const s = w.summary;
       return html`
-        ${legend([{ label: 'Gegessen', color: 'var(--series-1)' }, { label: 'Ziel', color: 'var(--text-primary)', shape: 'line' }])}
+        ${legend([{ label: 'Gegessen', color: 'var(--chart-brand)' }, { label: 'Ziel', color: 'var(--text-primary)', shape: 'line' }])}
         <div class="chart-box"><canvas data-week-chart role="img" aria-label="Kalorien pro Tag: gegessen und Ziel"></canvas></div>
         <div class="row-between small">
           <span class="muted">${s.loggedDays} von 7 Tagen erfasst</span>
@@ -178,7 +178,7 @@ export const WIDGET_DEFS = {
       const w = d.nutrition.week;
       barChart(el.querySelector('[data-week-chart]'), {
         labels: w.days.map((x) => weekdayShort(x.date)),
-        series: [{ label: 'Gegessen', data: w.days.map((x) => (x.logged ? x.intake : null)), color: tokens().series(1) }],
+        series: [{ label: 'Gegessen', data: w.days.map((x) => (x.logged ? x.intake : null)), color: tokens().color('--chart-brand') }],
         target: { label: 'Ziel', data: w.days.map((x) => x.target) },
         unit: 'kcal',
       });
@@ -281,6 +281,26 @@ export const WIDGET_DEFS = {
         <div class="macro-row"><span class="muted">${label}</span>
           ${meter(target ? (value / target) * 100 : 0, { thin: true, level: value > target * 1.1 ? 'warning' : '', label: `${label}: ${num(value)} von ${num(target)} g` })}
           <span class="tabular small">${num(value)} / ${num(target)} g</span></div>`)}</div>`;
+    },
+  },
+
+  // Trinken und Koffein: Stand heute, ein Tipp trägt 250 ml Wasser ein
+  drinks: {
+    icon: 'droplet',
+    href: '/nutrition',
+    render(d, size) {
+      const x = d.drinks;
+      if (!x) return noData();
+      const liters = (ml) => (ml >= 1000 ? `${num(ml / 1000, ml % 100 ? 2 : 1)} l` : `${num(ml)} ml`);
+      const warn = x.hints.find((h) => h.level === 'critical' || h.level === 'warning');
+      return html`
+        <div>
+          <div class="stat-value">${liters(x.totalMl)}<span class="unit">von ${liters(x.goalMl)}</span></div>
+          <div class="small muted">${x.caffeineMg ? `${num(x.caffeineMg)} mg Koffein heute` : 'heute getrunken'}</div>
+        </div>
+        ${meter(x.percent, { level: x.percent >= 100 ? 'good' : '', label: `${liters(x.totalMl)} von ${liters(x.goalMl)} getrunken` })}
+        ${warn && size === 'm' ? status(warn.level, warn.level === 'warning' ? `Koffein um ${x.bedtime} Uhr: ca. ${num(x.caffeineAtBedtimeMg)} mg` : 'Über 400 mg Koffein') : ''}
+        <button type="button" class="btn btn-sm" data-drink-quick style="align-self:flex-start">${icon('droplet', 'icon icon-sm')} +250 ml Wasser</button>`;
     },
   },
 

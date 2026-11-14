@@ -18,11 +18,13 @@ import { icon } from '../ui/icons.js';
 import { bindExplain, explainButton } from '../ui/explain.js';
 import { addDays, startOfWeek, todayISO } from '../../shared/dates.js';
 import { ACTIVITY_LEVELS, MEALS, NUTRITION_GOALS } from '../../shared/constants.js';
+import { mountDrinks } from './drinks.js';
 
 const TABS = [
   { key: 'tagebuch', label: 'Tagebuch' },
   { key: 'woche', label: 'Woche' },
   { key: 'essensplan', label: 'Essensplan' },
+  { key: 'kuehlschrank', label: 'Kühlschrank' },
 ];
 
 const round1 = (v) => Math.round(v * 10) / 10;
@@ -41,7 +43,7 @@ function openFoodModal({ date, meal, sources, onSaved }) {
   let selected = null;
 
   const modeTabs = () => html`<div class="segmented" role="tablist" style="margin-bottom:16px">
-    ${[['search', 'Suchen'], ['text', 'Freitext'], ['barcode', 'Barcode'], ['quick', 'Schnelleintrag'], ['custom', 'Eigenes']].map(([k, l]) => html`<button type="button" role="tab" data-mode="${k}" aria-selected="${k === mode}">${l}</button>`)}
+    ${[['search', 'Suchen'], ['text', 'Freitext'], ['photo', 'Foto'], ['barcode', 'Barcode'], ['quick', 'Schnelleintrag'], ['custom', 'Eigenes']].map(([k, l]) => html`<button type="button" role="tab" data-mode="${k}" aria-selected="${k === mode}">${l}</button>`)}
   </div>`;
 
   const mealSelect = (id) => html`<div class="field"><label for="${id}">Mahlzeit</label><select class="select" id="${id}" name="meal">${Object.entries(MEALS).map(([k, v]) => html`<option value="${k}" ${k === meal ? 'selected' : ''}>${v}</option>`)}</select></div>`;
@@ -80,7 +82,7 @@ function openFoodModal({ date, meal, sources, onSaved }) {
           ${foods.slice(0, localCount).map((f, i) => item(f, i))}
           ${localCount < foods.length ? html`${usdaHeading(external)}${foods.slice(localCount).map((f, i) => item(f, localCount + i))}` : ''}
           ${external.status === 'error' ? html`<li class="food-note">${icon('alert-triangle', 'icon icon-sm')} ${external.message} Es werden nur eigene Treffer angezeigt.</li>` : ''}
-          ${foods.length ? '' : html`<li class="small muted" style="padding:12px 14px">Nichts gefunden${external.status === 'ok' && !external.translated ? ' – auch nicht bei USDA. Tipp: Englische Begriffe probieren (z. B. „oats“)' : ''}. Lege ein eigenes Lebensmittel an oder nutze den Schnelleintrag.</li>`}`);
+          ${foods.length ? '' : html`<li class="small muted" style="padding:12px 16px">Nichts gefunden${external.status === 'ok' && !external.translated ? ' – auch nicht bei USDA. Tipp: Englische Begriffe probieren (z. B. „oats“)' : ''}. Lege ein eigenes Lebensmittel an oder nutze den Schnelleintrag.</li>`}`);
       } catch (err) { toastError(err); }
     }, 300);
     input.addEventListener('input', () => {
@@ -123,7 +125,7 @@ function openFoodModal({ date, meal, sources, onSaved }) {
           </div>
           <span class="hint">FitTrack ordnet die Lebensmittel zu und zeigt dir eine Vorschau. Gespeichert wird erst nach deiner Bestätigung.</span></div>
         <div data-error></div>
-        <div class="row" style="justify-content:flex-end"><button type="submit" class="btn btn-primary">${icon('sparkles', 'icon icon-sm')} Erkennen</button></div>
+        <div class="row" style="justify-content:flex-end"><button type="submit" class="btn btn-primary">Erkennen</button></div>
       </form>
       <div data-parsed class="mt-16"></div>`);
     const form = $('#text-form', body);
@@ -157,6 +159,16 @@ function openFoodModal({ date, meal, sources, onSaved }) {
     });
   }
 
+  // ---------------------------------------------------------- Foto: die KI erkennt Gericht und Mengen
+  async function showPhoto() {
+    mode = 'photo';
+    render(body, html`${modeTabs()}<div data-photo>${loadingBlock('Lädt …', { size: 'sm' })}</div><div data-parsed class="mt-16"></div>`);
+    const [{ mountFoodPhoto }, ai] = await Promise.all([import('./food-photo.js'), loadAiStatus().catch(() => null)]);
+    const box = $('[data-photo]', body);
+    if (mode !== 'photo' || !box) return;
+    mountFoodPhoto(box, { ai, parsedBox: $('[data-parsed]', body), onResult: (res) => showParsed({ ...res, photo: true }) });
+  }
+
   function showParsed(res) {
     const box = $('[data-parsed]', body);
     const items = res.items.map((it) => ({ ...it, keep: true }));
@@ -164,18 +176,21 @@ function openFoodModal({ date, meal, sources, onSaved }) {
       const total = items.filter((i) => i.keep).reduce((sum, i) => sum + preview(i.per100, i.grams).kcal, 0);
       render(box, html`
         ${res.notice ? html`<div class="mt-4">${status('warning', res.notice)}</div>` : ''}
-        <div class="row-between"><span class="small muted">${res.source === 'ai' ? html`${icon('sparkles', 'icon icon-sm')} Von der KI zugeordnet` : 'Per Stichwort zugeordnet (ohne KI)'}</span>
+        ${res.dish ? html`<h3 class="mt-4">${res.dish}</h3>` : ''}
+        <div class="row-between"><span class="small muted with-icon">${res.photo ? html`Auf dem Foto erkannt · Mengen geschätzt (Sicherheit: ${res.confidence ?? 'mittel'})`
+          : res.source === 'ai' ? 'Von der KI zugeordnet' : 'Per Stichwort zugeordnet (ohne KI)'}</span>
           <span class="small tabular"><strong>${num(total)} kcal</strong></span></div>
         ${items.length ? html`<ul class="parsed-list mt-8">${items.map((it, i) => html`<li>
           <label class="checkbox"><input type="checkbox" data-keep="${i}" ${it.keep ? 'checked' : ''}><span class="visually-hidden">${it.name} übernehmen</span></label>
           <span class="grow"><span class="strong">${it.name}</span><span class="tiny muted" style="display:block">„${it.text}“</span></span>
           <span class="input-group" style="width:110px"><input class="input" type="number" min="1" max="3000" value="${it.grams}" data-grams="${i}" aria-label="Menge ${it.name}"><span class="unit">g</span></span>
           <span class="small tabular" style="width:70px;text-align:right">${num(preview(it.per100, it.grams).kcal)} kcal</span>
-        </li>`)}</ul>` : html`<p class="small muted mt-8">Nichts erkannt. Versuch es mit konkreteren Begriffen, z. B. „200 g Nudeln“.</p>`}
+        </li>`)}</ul>` : html`<p class="small muted mt-8">${res.photo ? 'Nichts erkannt. Versuch es mit einem anderen Foto oder einem Hinweis.' : 'Nichts erkannt. Versuch es mit konkreteren Begriffen, z. B. „200 g Nudeln“.'}</p>`}
         ${res.unmatched.length ? html`<p class="small muted mt-8">${icon('alert-triangle', 'icon icon-sm')} Nicht erkannt: ${res.unmatched.join(', ')} – über die Suche oder den Schnelleintrag ergänzen.</p>` : ''}
         ${items.length ? html`<div class="row mt-12" style="justify-content:flex-end">${mealSelect('tf-meal')}<button type="button" class="btn btn-primary" data-save-parsed style="align-self:flex-end">${icon('plus', 'icon icon-sm')} Übernehmen</button></div>` : ''}`);
     };
     draw();
+    if (res.photo) box.scrollIntoView({ behavior: 'smooth', block: 'start' });
     box.onchange = (e) => {
       const keep = e.target.closest('[data-keep]');
       if (keep) items[Number(keep.dataset.keep)].keep = keep.checked;
@@ -394,6 +409,7 @@ function openFoodModal({ date, meal, sources, onSaved }) {
     if (!m) return;
     stopCamera();
     if (m === 'text') showText();
+    if (m === 'photo') showPhoto();
     if (m === 'barcode') showBarcode();
     if (m === 'search') showSearch();
     if (m === 'quick') showQuick();
@@ -513,7 +529,7 @@ export async function nutritionPage({ query: q }) {
   const page = mountPage('nutrition', html`
     ${pageHeader({
       title: 'Ernährung',
-      lead: 'Tagebuch, KCAL Battery und Essenspläne. Dein Kalorienziel passt sich an Training und Ziel an.',
+      lead: 'Tagebuch, Trinken, KCAL Battery, Essenspläne und Rezepte aus dem Kühlschrank. Dein Kalorienziel passt sich an Training und Ziel an.',
     })}
     <nav class="tabs" role="tablist" aria-label="Bereiche">
       ${TABS.map((t) => html`<button type="button" role="tab" data-tab="${t.key}" aria-selected="${t.key === tab}">${t.label}</button>`)}
@@ -573,6 +589,8 @@ export async function nutritionPage({ query: q }) {
         </section>
       </div>
 
+      <section class="card mt-16 drinks" data-drinks-box>${loadingBlock('Lädt Getränke …', { size: 'sm' })}</section>
+
       <div class="grid grid-2 mt-16">
         ${meals.map((m) => html`
           <section class="card meal">
@@ -585,13 +603,14 @@ export async function nutritionPage({ query: q }) {
             </div>
             ${m.items.length ? html`<ul class="meal-items">${m.items.map((it) => html`
               <li>
-                <span class="name"><button type="button" class="btn btn-ghost btn-sm" data-entry="${it.id}" style="padding:0;min-height:0;font-weight:550">${it.name}</button>
+                <span class="name"><button type="button" class="btn btn-ghost btn-sm" data-entry="${it.id}" style="padding:0;min-height:0;font-weight:500">${it.name}</button>
                   <div class="sub">${it.grams ? `${num(it.grams)} g · ` : ''}E ${num(it.protein, 1)} · K ${num(it.carbs, 1)} · F ${num(it.fat, 1)}</div></span>
                 <span class="kcal">${num(it.kcal)} kcal</span>
                 <button type="button" class="btn btn-ghost btn-icon btn-sm" data-remove="${it.id}" aria-label="${it.name} entfernen">${icon('x', 'icon icon-sm')}</button>
               </li>`)}</ul>` : html`<p class="meal-empty">Noch nichts eingetragen.</p>`}
           </section>`)}
       </div>`);
+    mountDrinks($('[data-drinks-box]', content), date);
   }
 
   // ------------------------------------------------------------ Woche
@@ -622,7 +641,7 @@ export async function nutritionPage({ query: q }) {
         title: 'Kalorien pro Tag',
         sub: 'Gegessen im Vergleich zum Tagesziel (inkl. Training)',
         height: 'lg',
-        legendItems: [{ label: 'Gegessen', color: 'var(--series-1)' }, { label: 'Ziel', color: 'var(--text-primary)', shape: 'line' }],
+        legendItems: [{ label: 'Gegessen', color: 'var(--chart-brand)' }, { label: 'Ziel', color: 'var(--text-primary)', shape: 'line' }],
         table: {
           head: ['Tag', 'Gegessen', 'Ziel', 'Abweichung'],
           rows: w.days.map((d) => [`${weekdayShort(d.date)} ${dateShort(d.date)}`, d.logged ? `${num(d.intake)} kcal` : '–', `${num(d.target)} kcal`, d.logged ? `${signed(d.deviation)} kcal` : 'nicht erfasst']),
@@ -648,7 +667,7 @@ export async function nutritionPage({ query: q }) {
       </section>`);
     barChart($('#week-chart', content), {
       labels: w.days.map((d) => `${weekdayShort(d.date)} ${dateShort(d.date)}`),
-      series: [{ label: 'Gegessen', data: w.days.map((d) => (d.logged ? d.intake : null)), color: t.series(1) }],
+      series: [{ label: 'Gegessen', data: w.days.map((d) => (d.logged ? d.intake : null)), color: t.color('--chart-brand') }],
       target: { label: 'Ziel', data: w.days.map((d) => d.target) },
       unit: 'kcal',
     });
@@ -672,7 +691,7 @@ export async function nutritionPage({ query: q }) {
         <div data-error></div>
         <div class="row" style="justify-content:flex-end">
           ${showGenerator ? html`<button type="button" class="btn" data-cancel-generator>Abbrechen</button>` : ''}
-          <button type="submit" class="btn btn-primary">${icon('sparkles', 'icon icon-sm')} Plan generieren</button>
+          <button type="submit" class="btn btn-primary">Plan generieren</button>
         </div>
       </form>
     </section>`;
@@ -760,7 +779,7 @@ export async function nutritionPage({ query: q }) {
       };
       render(content, progressPanel('Dein Essensplan wird erstellt …', aiStatus?.mode === 'claude'
         ? 'Die KI wählt Mahlzeiten, der Server rechnet die Nährwerte nach und prüft den Plan.'
-        : 'Der Vorlagen-Generator wählt Rezepte und skaliert die Portionen …'));
+        : 'Der Vorlagen-Generator wählt Rezepte und skaliert die Portionen …', { sport: 'bike' }));
       const startedAt = Date.now();
       const timer = setInterval(() => updateProgress(content, {}, startedAt), 1000);
       generation = new AbortController();
@@ -797,6 +816,11 @@ export async function nutritionPage({ query: q }) {
     try {
       if (tab === 'tagebuch') await renderDiary();
       else if (tab === 'woche') await renderWeek();
+      else if (tab === 'kuehlschrank') {
+        // Erst bei Bedarf laden: hält das Haupt-Bundle klein
+        const { renderFridge } = await import('./fridge.js');
+        await renderFridge(content, { meta });
+      }
       else await renderMealPlan(previous);
     } catch (err) {
       toastError(err);

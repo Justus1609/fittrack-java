@@ -84,7 +84,8 @@ public final class SeedDemo {
             boolean wanted = List.of("cap", "sunglasses_fast").contains(item.get("id").asText());
             if (wanted && item.get("unlocked").asBoolean()) worn.set(item.get("slot").asText(), item.get("id"));
         }
-        avatar(userId, "s3", "short", "darkbrown", "focused", "sky", worn);
+        // 7 Wochen Training in Folge: Der Hintergrund in Neon-Lime (ab 6 Wochen) ist freigeschaltet
+        avatar(userId, "s3", "short", "darkbrown", "focused", "lime", worn);
         avatar(adminId, "s2", "side", "gray", "relaxed", "ink", Json.obj("headwear", "crown", "eyewear", "aviator", "extra", "chain"));
         avatar(lenaId, "s1", "long", "blond", "lashes", "rose", Json.obj());
         avatar(tomId, "s5", "curly", "black", "smile", "mint", Json.obj());

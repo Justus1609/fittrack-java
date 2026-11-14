@@ -59,13 +59,6 @@ export function firstName(name = '') {
   return name.trim().split(/\s+/)[0] ?? '';
 }
 
-export function greeting(date = new Date()) {
-  const h = date.getHours();
-  if (h < 11) return 'Guten Morgen';
-  if (h < 18) return 'Hallo';
-  return 'Guten Abend';
-}
-
 export function initials(name = '') {
   return name.trim().split(/\s+/).slice(0, 2).map((p) => p[0]?.toUpperCase() ?? '').join('');
 }

@@ -27,6 +27,12 @@ public final class DashboardService {
         return Double.isNaN(d) ? Double.NaN : d;
     }
 
+    /** Trinken heute fürs Widget (ohne die Liste der Einträge). */
+    private static ObjectNode drinksCompact(long userId, String date) {
+        ObjectNode d = DrinkService.day(userId, date);
+        return Analytics.pick(d, "goalMl", "totalMl", "percent", "caffeineMg", "caffeineLimitMg", "caffeineAtBedtimeMg", "bedtime", "hints");
+    }
+
     public static ObjectNode dashboardData(long userId, String date) {
         UserContext ctx = UserContext.of(userId, date);
         String weekStart = Dates.startOfWeek(date);
@@ -106,6 +112,7 @@ public final class DashboardService {
                         "activePlans", activePlans.size()),
                 "body", Json.obj("bmi", body.get("bmi"), "weightKg", body.get("weightKg"), "metrics", body.get("metrics"),
                         "weightForecast", Analytics.weightForecast(userId, date, ctx)),
+                "drinks", drinksCompact(userId, date),
                 "fitnessAge", Analytics.computeFitnessAge(userId, date),
                 "briefing", briefing,
                 "load", load);

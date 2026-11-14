@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import de.fittrack.db.Database;
 import de.fittrack.domain.Dates;
 import de.fittrack.lib.Json;
+import de.fittrack.repository.AiUsageRepository;
 import de.fittrack.repository.UserRepository;
 import de.fittrack.service.ai.TrainingGenerator;
 import de.fittrack.testsupport.ApiClient;
@@ -221,6 +222,124 @@ class ClaudeApiTest {
             double target = plan.get("targets").get(i).get("kcal").asDouble();
             assertTrue(Math.abs(kcal / target - 1) <= 0.1, kcal + " statt " + target);
         }
+    }
+
+    @Test
+    void kiKuehlschrankRezepteServerRechnetNachUndMarkiertEinkaeufe() {
+        TestUser u = newUser(true);
+        fake.reply(params -> {
+            String prompt = FakeAnthropicServer.lastMessage(params).get("content").toString();
+            assertTrue(prompt.contains("mock:tofu | Tofu"), "vorhandene Zutaten mit Nährwerten");
+            assertTrue(prompt.contains("Heute noch offen"), prompt);
+            JsonNode ids = params.get("output_config").get("format").get("schema").get("properties").get("recipes").get("items")
+                    .get("properties").get("items").get("items").get("properties").get("foodId").get("enum");
+            assertFalse(ids.toString().contains("mock:haehnchenbrust"), "vegan: kein Hähnchen im Schema");
+            ArrayNode recipes = Json.arr();
+            recipes.add(Json.obj("title", "Tofu-Pfanne mit Reis", "minutes", 20, "why", "Viel Eiweiß für den Rest des Tages.",
+                    "items", Json.arrOf(item("mock:tofu", 150), item("mock:reis", 150), item("mock:paprika", 100), item("mock:rapsoel", 10)),
+                    "steps", Json.arrOf("Reis kochen.", "Tofu und Paprika anbraten.")));
+            recipes.add(Json.obj("title", "Reis-Bowl mit Edamame", "minutes", 15, "why", "Passt zu den offenen Kohlenhydraten.",
+                    "items", Json.arrOf(item("mock:reis", 200), item("mock:edamame", 100), item("mock:unbekannt", 50)),
+                    "steps", Json.arrOf("Alles mischen.")));
+            return text(Json.stringify(Json.obj("recipes", recipes)));
+        });
+        ApiClient.Response res = u.api().call("POST", "/nutrition/fridge/suggest", Json.obj("date", Dates.todayIso(), "meal", "dinner",
+                "fridge", Json.arrOf("tofu", "reis", "paprika"), "diet", "vegan"));
+        assertEquals(200, res.status(), res.text());
+        JsonNode data = res.data();
+        assertEquals("ai", data.get("source").asText());
+        assertEquals(2, data.get("recipes").size());
+        JsonNode first = data.get("recipes").get(0);
+        assertEquals("ai", first.get("recipeId").asText());
+        assertEquals(2, first.get("steps").size());
+        assertEquals(20, first.get("minutes").asInt());
+        double target = data.get("target").get("kcal").asDouble();
+        assertTrue(Math.abs(first.get("totals").get("kcal").asDouble() / target - 1) < 0.15, "Server skaliert auf das Mahlzeitenziel");
+        JsonNode second = data.get("recipes").get(1);
+        assertEquals(2, second.get("items").size(), "unbekannte foodId fällt weg");
+        assertEquals("Edamame", second.get("missing").get(0).asText().split(",")[0], "nicht vorhanden = Einkauf");
+        boolean recorded = false;
+        for (ObjectNode usage : AiUsageRepository.listForUser(u.id())) recorded |= "fridge".equals(usage.get("kind").asText());
+        assertTrue(recorded, "Tokens werden verbucht");
+
+        // Fehler der KI: Rezeptdatenbank springt ein
+        fake.reply(FakeAnthropicServer.error(400, "Testfehler"));
+        JsonNode fallback = u.api().call("POST", "/nutrition/fridge/suggest", Json.obj("date", Dates.todayIso(), "meal", "dinner",
+                "fridge", Json.arrOf("tofu", "reis", "paprika", "brokkoli", "kokosmilch", "zwiebel"))).data();
+        assertEquals("templates", fallback.get("source").asText());
+        assertNotNull(fallback.get("notice").asText());
+    }
+
+    /** Kleinstes „PNG“, das die Prüfung des Servers besteht (Signatur und Bildkopf mit Breite und Höhe). */
+    private static String png(int width, int height) {
+        byte[] b = new byte[64];
+        byte[] signature = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+        System.arraycopy(signature, 0, b, 0, 8);
+        b[11] = 13;
+        b[12] = 'I';
+        b[13] = 'H';
+        b[14] = 'D';
+        b[15] = 'R';
+        for (int i = 0; i < 4; i++) {
+            b[16 + i] = (byte) (width >>> (24 - 8 * i));
+            b[20 + i] = (byte) (height >>> (24 - 8 * i));
+        }
+        return "data:image/png;base64," + java.util.Base64.getEncoder().encodeToString(b);
+    }
+
+    @Test
+    void fotoErkennungSchicktBildUndServerRechnetNaehrwerte() {
+        TestUser u = newUser(true);
+        fake.reply(params -> {
+            JsonNode content = FakeAnthropicServer.lastMessage(params).get("content");
+            assertEquals("image", content.get(0).get("type").asText(), "Bild vor dem Text");
+            assertEquals("image/png", content.get(0).get("source").get("media_type").asText());
+            assertTrue(content.get(1).get("text").asText().contains("halbe Portion"), "Hinweis des Nutzers");
+            JsonNode schema = params.get("output_config").get("format").get("schema");
+            assertTrue(schema.get("properties").get("items").get("items").get("properties").get("foodId").get("enum").toString().contains("mock:reis"));
+            assertTrue(schema.get("required").toString().contains("isFood"));
+            return text(Json.stringify(Json.obj("isFood", true, "dish", "Hähnchen mit Reis", "confidence", "mittel",
+                    "items", Json.arrOf(Json.obj("text", "Reis, gut 1 Tasse", "foodId", "mock:reis", "grams", 180),
+                            Json.obj("text", "Hähnchenbrust", "foodId", "mock:haehnchenbrust", "grams", 150),
+                            Json.obj("text", "Unbekannt", "foodId", "mock:unbekannt", "grams", 20)),
+                    "unmatched", Json.arrOf("Soße"))));
+        });
+        ApiClient.Response res = u.api().call("POST", "/nutrition/photo", Json.obj("image", png(800, 600), "note", "halbe Portion"));
+        assertEquals(200, res.status(), res.text());
+        JsonNode data = res.data();
+        assertEquals("Hähnchen mit Reis", data.get("dish").asText());
+        assertEquals("mittel", data.get("confidence").asText());
+        assertEquals(2, data.get("items").size(), "unbekannte foodId fällt weg");
+        JsonNode rice = data.get("items").get(0);
+        assertEquals("mock:reis", rice.get("foodRef").asText());
+        assertEquals(Math.round(rice.get("per100").get("kcal").asDouble() * 1.8), rice.get("kcal").asDouble(), 1, "Server rechnet");
+        assertEquals("Soße", data.get("unmatched").get(0).asText());
+        boolean recorded = false;
+        for (ObjectNode usage : AiUsageRepository.listForUser(u.id())) recorded |= "food_photo".equals(usage.get("kind").asText());
+        assertTrue(recorded, "Tokens werden verbucht");
+
+        // Kein Essen auf dem Foto
+        fake.reply(text(Json.stringify(Json.obj("isFood", false, "dish", "", "confidence", "niedrig",
+                "items", Json.arrOf(Json.obj("text", "Tisch", "foodId", "mock:reis", "grams", 100)), "unmatched", Json.arr()))));
+        JsonNode none = u.api().call("POST", "/nutrition/photo", Json.obj("image", png(800, 600))).data();
+        assertEquals(0, none.get("items").size());
+        assertTrue(none.get("notice").asText().contains("kein Essen"));
+
+        // Fehler der KI: verständliche Meldung
+        fake.reply(FakeAnthropicServer.error(400, "Testfehler"));
+        assertEquals(502, u.api().call("POST", "/nutrition/photo", Json.obj("image", png(800, 600))).status());
+
+        // Prüfungen vor dem KI-Aufruf
+        int calls = fake.calls.size();
+        assertEquals(400, u.api().call("POST", "/nutrition/photo", Json.obj("image", png(100, 100))).status(), "zu klein");
+        assertEquals(400, u.api().call("POST", "/nutrition/photo", Json.obj("image", png(4000, 3000))).status(), "zu groß");
+        assertEquals(400, u.api().call("POST", "/nutrition/photo", Json.obj("image", "data:image/gif;base64,R0lGODlh")).status());
+        assertEquals(400, u.api().call("POST", "/nutrition/photo", Json.obj("image", "data:image/jpeg;base64,###")).status());
+        assertEquals(400, u.api().call("POST", "/nutrition/photo", Json.obj("image", png(800, 600).replace("image/png", "image/jpeg"))).status(),
+                "Inhalt zählt, nicht die Angabe");
+        assertEquals(400, u.api().call("POST", "/nutrition/photo", Json.obj()).status());
+        assertEquals(403, newUser(false).api().call("POST", "/nutrition/photo", Json.obj("image", png(800, 600))).status(), "ohne KI-Freigabe");
+        assertEquals(calls, fake.calls.size(), "keine Anfrage an die KI");
     }
 
     private static ObjectNode item(String foodId, int grams) {

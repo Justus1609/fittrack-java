@@ -1,9 +1,9 @@
 /**
- * Training: Übersicht, KI-Planassistent und Plan-Detail mit vier Ansichten
- * (Woche, Monat, Liste, Übersicht) und Kalender-Export.
+ * Training: Übersicht und Plan-Detail mit vier Ansichten (Woche, Monat, Liste, Übersicht) und Kalender-Export.
+ * Der KI-Planassistent liegt in training-generator.js (wird erst beim Öffnen geladen).
  */
-import { $, formValues, html, render } from '../lib/dom.js';
-import { del, get, patch, query, streamPost } from '../lib/api.js';
+import { $, html, render } from '../lib/dom.js';
+import { del, get, patch, post, query, streamPost } from '../lib/api.js';
 import { dateMedium, dateShort, duration, monthYear, num, relativeDay, weekdayShort } from '../lib/format.js';
 import { loadAiStatus, loadTrainingMeta } from '../lib/state.js';
 import { navigate, setQuery } from '../lib/router.js';
@@ -11,34 +11,20 @@ import { saveOfflinePlan } from '../lib/offline.js';
 import { mountPage, pageHeader } from '../ui/layout.js';
 import { barChart, destroyCharts, tokens } from '../ui/charts.js';
 import {
-  aiAccessNotice, bindChartTables, chartCard, checksList, emptyState, loadingBlock, meter, planSourceBadge, progressPanel,
+  bindChartTables, chartCard, checksList, emptyState, loadingBlock, meter, planSourceBadge, progressPanel,
   sessionCard, sessionRow, sportClass, sportDot, sportLabel, status, updateProgress,
 } from '../ui/components.js';
-import { busy, confirmDialog, showFormError, toast, toastError } from '../ui/feedback.js';
+import { busy, confirmDialog, toast, toastError } from '../ui/feedback.js';
 import { GOAL_ICONS, icon } from '../ui/icons.js';
 import {
   openAddSessionModal, openExportModal, openManualPlanModal, openSessionModal, openWorkoutModal,
 } from './training-modals.js';
+import { exercisesSummary, loadStrength } from './strength-text.js';
 import {
-  addDays, addMonths, dateRange, daysInMonth, diffDays, isISODate, startOfMonth, startOfWeek, todayISO, weekdayIndex,
+  addDays, addMonths, dateRange, daysInMonth, diffDays, startOfMonth, startOfWeek, todayISO,
 } from '../../shared/dates.js';
-import { INTENSITIES, SPORTS, WEEKDAYS, WEEKDAYS_LONG } from '../../shared/constants.js';
+import { INTENSITIES, SPORTS, TRAINING_PLACES, WEEKDAYS } from '../../shared/constants.js';
 
-const GOAL_DESC = {
-  '5k': 'Erste 5 km oder neue Bestzeit',
-  '10k': 'Schneller und länger laufen',
-  half: '21,1 km – der Klassiker',
-  marathon: '42,2 km mit langem Aufbau',
-  tri_sprint: '750 m Schwimmen, 20 km Rad, 5 km Laufen',
-  tri_olympic: '1,5 km Schwimmen, 40 km Rad, 10 km Laufen',
-  fitness: 'Kraft, Ausdauer und Beweglichkeit',
-  strength: 'Muskelaufbau mit Progression',
-};
-const LEVEL_HINTS = {
-  beginner: 'Du trainierst bisher selten oder unregelmäßig.',
-  intermediate: 'Du trainierst seit einigen Monaten 2–4× pro Woche.',
-  advanced: 'Du trainierst regelmäßig und strukturiert, auch mit Intervallen.',
-};
 const SOURCE_LABEL = { manual: 'Manuell', plan: 'Plan', apple_health: 'Apple Health' };
 
 /** Stapelreihenfolge und Farben je Sportart (mit dem Farb-Validator geprüft, siehe README). */
@@ -56,7 +42,7 @@ function planCard(p, meta, today) {
     <a class="card card-link plan-card" href="#/training/plan/${p.id}">
       <div class="row-between">
         <span class="badge">${icon(GOAL_ICONS[p.goalType] ?? 'edit', 'icon icon-sm')}${goal?.label ?? 'Eigener Plan'}</span>
-        ${p.provider === 'claude' ? html`<span class="badge badge-ai">${icon('sparkles', 'icon icon-sm')}KI</span>` : p.origin === 'ai' ? html`<span class="badge">${icon('layers', 'icon icon-sm')}Vorlage</span>` : ''}
+        ${p.provider === 'claude' ? html`<span class="badge">KI</span>` : p.origin === 'ai' ? html`<span class="badge">Vorlage</span>` : ''}
       </div>
       <div>
         <div class="title">${p.title}</div>
@@ -77,7 +63,7 @@ function workoutsTable(workouts) {
     <tbody>${rows.map((w) => html`<tr>
       <td class="nowrap">${weekdayShort(w.date)} ${dateShort(w.date)}</td>
       <td>${sportLabel(w.sport)}</td>
-      <td>${w.title}</td>
+      <td>${w.title}${w.exercises?.length ? html`<div class="tiny muted">${exercisesSummary(w.exercises)}</div>` : ''}</td>
       <td class="num">${duration(w.durationMin)}</td>
       <td class="num">${w.distanceKm ? `${num(w.distanceKm, 1)} km` : '–'}</td>
       <td class="num">${w.kcal ? num(w.kcal) : '–'}</td>
@@ -96,20 +82,23 @@ export async function trainingPage() {
       actions: html`
         <button type="button" class="btn" data-action="workout">${icon('plus', 'icon icon-sm')} Training eintragen</button>
         <button type="button" class="btn" data-action="manual">${icon('edit', 'icon icon-sm')} Eigener Plan</button>
-        <a class="btn btn-primary" href="#/training/new">${icon('sparkles', 'icon icon-sm')} Plan generieren</a>`,
+        <a class="btn btn-primary" href="#/training/new">Plan generieren</a>`,
     })}
     <div data-content>${loadingBlock()}</div>`);
   const content = $('[data-content]', main);
+  bindChartTables(main);
   let upcoming = [];
 
   async function load() {
     try {
-      const [{ plans }, { sessions }, { workouts }, meta] = await Promise.all([
+      const [{ plans }, { sessions }, { workouts }, meta, strength] = await Promise.all([
         get('/training/plans'),
         get(`/training/sessions${query({ from: today, to: addDays(today, 6) })}`),
         get(`/training/workouts${query({ from: addDays(today, -30), to: today })}`),
         loadTrainingMeta(),
+        loadStrength(),
       ]);
+      destroyCharts(content);
       const active = plans.filter((p) => p.status === 'active');
       const archived = plans.filter((p) => p.status !== 'active');
       render(content, html`
@@ -118,10 +107,10 @@ export async function trainingPage() {
           ${active.length
             ? html`<div class="grid grid-2">${active.map((p) => planCard(p, meta, today))}</div>`
             : html`<div class="card">${emptyState({
-              iconName: 'sparkles',
+              iconName: 'calendar',
               title: 'Noch kein Trainingsplan',
               text: 'Lass dir einen Plan für dein Ziel erstellen, z. B. Halbmarathon oder Triathlon, oder lege einen eigenen an.',
-              action: html`<a class="btn btn-primary" href="#/training/new">${icon('sparkles', 'icon icon-sm')} Plan generieren</a>`,
+              action: html`<a class="btn btn-primary" href="#/training/new">Plan generieren</a>`,
             })}</div>`}
         </section>
         <section class="section">
@@ -136,9 +125,17 @@ export async function trainingPage() {
             ? workoutsTable(workouts)
             : emptyState({ iconName: 'activity', title: 'Noch keine Trainings', text: 'Hake Einheiten im Plan ab, trage ein Training ein oder importiere Apple-Health-Daten unter Körperdaten.' })}</div>
         </section>
+        <section class="section" ${strength.exercises.length ? '' : 'hidden'}>
+          <div class="section-title"><h2>Kraft-Fortschritt</h2><span class="small muted">Je Übung, letzte 12 Monate</span></div>
+          <div data-strength></div>
+        </section>
         ${archived.length ? html`<section class="section"><details>
           <summary class="strong" style="cursor:pointer">Archivierte Pläne (${archived.length})</summary>
           <div class="grid grid-2 mt-12">${archived.map((p) => planCard(p, meta, today))}</div></details></section>` : ''}`);
+      if (strength.exercises.length) {
+        const { mountStrengthSection } = await import('./strength.js');
+        mountStrengthSection($('[data-strength]', content), strength);
+      }
       upcoming = sessions;
     } catch (err) {
       toastError(err);
@@ -148,6 +145,7 @@ export async function trainingPage() {
   main.addEventListener('click', async (e) => {
     const action = e.target.closest('[data-action]')?.dataset.action;
     if (action === 'workout') return openWorkoutModal({ onSaved: load });
+    if (action === 'strength') return openWorkoutModal({ onSaved: load, sport: 'strength' });
     if (action === 'manual') return openManualPlanModal();
 
     const complete = e.target.closest('[data-complete]');
@@ -180,163 +178,10 @@ export async function trainingPage() {
   });
 
   await load();
+  return () => destroyCharts(main);
 }
 
 // ====================================================================== KI-Assistent
-export async function generatorPage() {
-  const [meta, aiStatus] = await Promise.all([loadTrainingMeta(), loadAiStatus()]);
-  const today = todayISO();
-  const main = mountPage('training', html`
-    ${pageHeader({
-      eyebrow: html`<a href="#/training" class="muted">← Training</a>`,
-      title: 'Trainingsplan generieren',
-      lead: 'Wähle dein Ziel und deinen Rahmen. Daraus entsteht ein Plan mit Phasen und Entlastungswochen, danach prüft der Server ihn auf Sicherheit.',
-    })}
-    <div style="margin-bottom:16px">${aiAccessNotice(aiStatus)}</div>
-    <div data-content></div>`);
-  const content = $('[data-content]', main);
-  let controller = null;
-
-  function showForm(previous = {}, error = null) {
-    const goal = previous.goal ?? 'half';
-    const days = previous.days ?? meta.defaultDays[4];
-    render(content, html`
-      <form id="gen-form" class="stack" style="gap:20px" novalidate>
-        <section class="card">
-          <div class="card-header"><div><h2>1. Dein Ziel</h2><div class="sub">Wofür möchtest du trainieren?</div></div></div>
-          <div class="goal-grid" role="radiogroup" aria-label="Ziel">
-            ${Object.entries(meta.goals).map(([k, g]) => html`
-              <label class="goal-card"><input type="radio" name="goal" value="${k}" ${k === goal ? 'checked' : ''}>
-                ${icon(GOAL_ICONS[k])}<span class="title">${g.label}</span><span class="desc">${GOAL_DESC[k]}</span></label>`)}
-          </div>
-        </section>
-        <section class="card">
-          <div class="card-header"><div><h2>2. Dein Rahmen</h2><div class="sub">Damit der Plan zu deinem Alltag passt.</div></div></div>
-          <div class="form">
-            <div class="field">
-              <span class="label" id="lvl-label">Niveau</span>
-              <div class="segmented" role="radiogroup" aria-labelledby="lvl-label">
-                ${Object.entries(meta.levels).map(([k, v]) => html`<label><input type="radio" name="level" value="${k}" ${k === (previous.level ?? 'beginner') ? 'checked' : ''}>${v}</label>`)}
-              </div>
-              <span class="hint" data-level-hint></span>
-            </div>
-            <div class="form-row form-row-3">
-              <div class="field"><label for="g-start">Start</label>
-                <input class="input" id="g-start" type="date" name="startDate" value="${previous.startDate ?? meta.nextMonday}" min="${addDays(today, -7)}" required>
-                <span class="hint">Pläne beginnen immer an einem Montag.</span></div>
-              <div class="field" data-event-field><label for="g-event">Wettkampftag (optional)</label>
-                <input class="input" id="g-event" type="date" name="eventDate" value="${previous.eventDate ?? ''}" min="${today}">
-                <span class="hint" data-event-hint>Mit Datum endet der Plan genau am Wettkampftag.</span></div>
-              <div class="field" data-weeks-field><label for="g-weeks">Dauer</label>
-                <select class="select" id="g-weeks" name="weeks">${Array.from({ length: 21 }, (_, i) => i + 4).map((w) => html`<option value="${w}">${w} Wochen</option>`)}</select></div>
-            </div>
-            <div class="field">
-              <span class="label" id="days-label">Trainingstage</span>
-              <div class="weekday-toggle" role="group" aria-labelledby="days-label">
-                ${WEEKDAYS.map((d, i) => html`<label title="${WEEKDAYS_LONG[i]}"><input type="checkbox" name="days" value="${i}" ${days.includes(i) ? 'checked' : ''}><span>${d}</span></label>`)}
-              </div>
-              <span class="hint" data-days-hint></span>
-            </div>
-          </div>
-        </section>
-        <div data-error></div>
-        <div class="row" style="justify-content:flex-end">
-          <a class="btn" href="#/training">Abbrechen</a>
-          <button class="btn btn-primary" type="submit">${icon('sparkles', 'icon icon-sm')} Plan generieren</button>
-        </div>
-      </form>`);
-
-    const form = $('#gen-form', content);
-    if (error) {
-      showFormError($('[data-error]', form), error);
-      if (error.details) {
-        $('[data-error]', form).insertAdjacentHTML('beforeend', `<div class="card mt-12">${checksList(error.details)}</div>`);
-      }
-    }
-
-    const update = () => {
-      const v = formValues(form);
-      const goalDef = meta.goals[v.goal];
-      const raceGoal = ['run', 'tri'].includes(goalDef.family);
-      $('[data-event-field]', form).hidden = !raceGoal;
-      const hasEvent = raceGoal && isISODate(v.eventDate);
-      $('[data-weeks-field]', form).hidden = hasEvent;
-      if (!hasEvent && !form.dataset.weeksTouched) $('#g-weeks', form).value = String(goalDef.defaultWeeks);
-      $('[data-level-hint]', form).textContent = LEVEL_HINTS[v.level] ?? '';
-
-      if (hasEvent && isISODate(v.startDate)) {
-        const dow = weekdayIndex(v.startDate);
-        const start = dow === 0 ? v.startDate : addDays(v.startDate, 7 - dow);
-        const weeks = Math.floor(diffDays(start, v.eventDate) / 7) + 1;
-        $('[data-event-hint]', form).textContent = weeks >= 4 && weeks <= 30
-          ? `Ergibt ${weeks} Wochen Vorbereitung.`
-          : 'Zwischen Start und Wettkampf müssen 4 bis 30 Wochen liegen.';
-      } else {
-        $('[data-event-hint]', form).textContent = 'Mit Datum endet der Plan genau am Wettkampftag.';
-      }
-      const selected = [].concat(v.days ?? []).map(Number).sort((a, b) => a - b);
-      $('[data-days-hint]', form).textContent = selected.length < 3 || selected.length > 6
-        ? 'Bitte 3 bis 6 Tage wählen (mindestens ein Ruhetag).'
-        : `${selected.length} Tage pro Woche · lange Einheit am ${WEEKDAYS_LONG[selected.at(-1)]}`;
-    };
-    form.addEventListener('change', (e) => {
-      if (e.target.name === 'weeks') form.dataset.weeksTouched = '1';
-      if (e.target.name === 'goal') delete form.dataset.weeksTouched;
-      update();
-    });
-    form.addEventListener('input', update);
-    if (previous.weeks) { $('#g-weeks', form).value = String(previous.weeks); form.dataset.weeksTouched = '1'; }
-    update();
-
-    form.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const v = formValues(form);
-      const goalDef = meta.goals[v.goal];
-      const selected = [].concat(v.days ?? []).map(Number);
-      const useEvent = ['run', 'tri'].includes(goalDef.family) && isISODate(v.eventDate);
-      const body = {
-        goal: v.goal,
-        level: v.level,
-        startDate: v.startDate,
-        eventDate: useEvent ? v.eventDate : undefined,
-        weeks: useEvent ? undefined : Number(v.weeks),
-        days: selected,
-      };
-      if (selected.length < 3 || selected.length > 6) {
-        showFormError($('[data-error]', form), new Error('Bitte wähle 3 bis 6 Trainingstage.'));
-        return;
-      }
-      const usesAi = aiStatus.mode === 'claude';
-      render(content, progressPanel('Dein Plan wird erstellt …', usesAi
-        ? 'Die KI plant die Wochen, danach prüft der Server Umfang, Intensität und Ruhetage. Das kann 1–3 Minuten dauern.'
-        : 'Der Vorlagen-Generator stellt deinen Plan zusammen …'));
-      const startedAt = Date.now();
-      const timer = setInterval(() => updateProgress(content, {}, startedAt), 1000);
-      controller = new AbortController();
-      content.querySelector('[data-cancel]').addEventListener('click', () => controller?.abort());
-      try {
-        const last = await streamPost('/training/plans/generate', body, (ev) => {
-          if (ev.type === 'progress') updateProgress(content, ev, startedAt);
-        }, { signal: controller.signal });
-        const plan = last?.plan;
-        if (!plan) throw new Error('Keine Antwort vom Server erhalten.');
-        if (plan.fallbackReason) toast(`Hinweis: ${plan.fallbackReason} Der Plan stammt vom Vorlagen-Generator.`, 'info');
-        else toast('Plan erstellt und geprüft.', 'success');
-        navigate(`/training/plan/${plan.id}`);
-      } catch (err) {
-        showForm(body, err.name === 'AbortError' ? null : err);
-        if (err.name === 'AbortError') toast('Generierung abgebrochen.');
-      } finally {
-        clearInterval(timer);
-        controller = null;
-      }
-    });
-  }
-
-  showForm();
-  return () => controller?.abort();
-}
-
 // ====================================================================== Plan-Detail
 const VIEWS = [
   { key: 'week', label: 'Woche', icon: 'columns' },
@@ -360,6 +205,14 @@ export async function planPage({ params, query: q }) {
     render(main, html`<div class="card">${emptyState({ iconName: 'alert-circle', title: 'Plan nicht gefunden', text: err.message, action: html`<a class="btn" href="#/training">Zur Übersicht</a>` })}</div>`);
     return undefined;
   }
+
+  // Wetter-Ansicht nur laden, wenn der Plan draußen stattfindet
+  let wx = null;
+  const loadWeatherUi = async () => {
+    if (!wx && ['outdoor', 'both'].includes(plan.params?.environment)) wx = await import('./training-weather.js');
+    return wx;
+  };
+  await loadWeatherUi().catch(() => null);
 
   let view = VIEWS.some((v) => v.key === q.get('view')) ? q.get('view') : 'week';
   const firstMonday = () => startOfWeek(plan.startDate);
@@ -417,7 +270,7 @@ export async function planPage({ params, query: q }) {
     });
     if (!ok) return;
     const ai = await loadAiStatus().catch(() => null);
-    render(main, progressPanel('Dein Plan wird angepasst …', ai?.mode === 'claude' ? 'Die KI plant die restlichen Wochen mit deinem bisherigen Verlauf.' : 'Der Vorlagen-Generator plant die restlichen Wochen.'));
+    render(main, progressPanel('Dein Plan wird angepasst …', ai?.mode === 'claude' ? 'Die KI plant die restlichen Wochen mit deinem bisherigen Verlauf.' : 'Der Vorlagen-Generator plant die restlichen Wochen.', { sport: 'bike' }));
     const startedAt = Date.now();
     const timer = setInterval(() => updateProgress(main, {}, startedAt), 1000);
     const controller = new AbortController();
@@ -462,6 +315,7 @@ export async function planPage({ params, query: q }) {
         <span class="badge">${icon('calendar', 'icon icon-sm')}${dateMedium(plan.startDate)} – ${dateMedium(plan.endDate)}</span>
         ${plan.eventDate ? html`<span class="badge">${icon('flag', 'icon icon-sm')}Wettkampf ${dateMedium(plan.eventDate)}${daysLeft >= 0 ? ` · noch ${daysLeft} Tage` : ''}</span>` : ''}
         <span class="badge">${done} von ${plan.sessions.length} erledigt</span>
+        ${plan.params?.environment ? html`<span class="badge">${icon(plan.params.environment === 'indoor' ? 'home' : 'cloud-sun', 'icon icon-sm')}${TRAINING_PLACES[plan.params.environment]}${plan.params.environment !== 'indoor' && plan.weather?.location ? ` · ${plan.weather.location}` : ''}</span>` : ''}
         ${planSourceBadge(plan)}
         ${plan.status !== 'active' ? html`<span class="badge">Archiviert</span>` : ''}
       </div>
@@ -487,6 +341,7 @@ export async function planPage({ params, query: q }) {
         <div class="row wrap">
           ${weekMeta ? html`<span class="badge"><span class="key-rect phase-${weekMeta.phase}"></span>${weekMeta.phase}${weekMeta.kind === 'recovery' ? ' · Entlastung' : ''}</span>
             <span class="small muted">${weekMeta.focus}</span>` : html`<span class="small muted">${dateMedium(ws)} – ${dateMedium(days[6])}</span>`}
+          ${wx ? wx.climateLine(plan, ws) : ''}
         </div>
         <span class="small muted tabular">${duration(minutes)}${km ? ` · ${num(km, 1)} km Laufen` : ''} · ${sessions.filter((s) => s.status === 'done').length}/${sessions.length} erledigt</span>
       </div>
@@ -494,7 +349,7 @@ export async function planPage({ params, query: q }) {
         const items = sessions.filter((s) => s.date === d);
         const outside = d < plan.startDate || d > plan.endDate;
         return html`<div class="day-col ${d === today ? 'today' : ''}">
-          <div class="day-head"><span>${WEEKDAYS[i]} ${dateShort(d)}</span>${d === today ? html`<span>Heute</span>` : ''}</div>
+          <div class="day-head"><span>${WEEKDAYS[i]} ${dateShort(d)}</span>${wx ? wx.dayHead(plan, d) : ''}${d === today ? html`<span>Heute</span>` : ''}</div>
           ${items.length ? items.map(sessionCard) : html`<div class="rest">${outside ? '–' : 'Ruhetag'}</div>`}
         </div>`;
       })}</div>`;
@@ -592,6 +447,9 @@ export async function planPage({ params, query: q }) {
             <tr><td class="muted">Ziel</td><td>${meta.goals[plan.goalType]?.label ?? 'Eigener Plan'}</td></tr>
             ${plan.params?.level ? html`<tr><td class="muted">Niveau</td><td>${meta.levels[plan.params.level]}</td></tr>` : ''}
             ${plan.params?.days ? html`<tr><td class="muted">Trainingstage</td><td>${plan.params.days.map((d) => WEEKDAYS[d]).join(', ')}</td></tr>` : ''}
+            <tr><td class="muted"><label for="plan-env">Trainingsort</label></td><td><select class="select select-sm" id="plan-env" data-plan-env>
+              ${plan.params?.environment ? '' : html`<option value="" selected>Keine Angabe</option>`}
+              ${Object.entries(TRAINING_PLACES).map(([k, v]) => html`<option value="${k}" ${k === plan.params?.environment ? 'selected' : ''}>${v}</option>`)}</select></td></tr>
             <tr><td class="muted">Einheiten</td><td>${plan.sessions.length}</td></tr>
             <tr><td class="muted">Gesamtumfang</td><td>${duration(plan.sessions.reduce((s, x) => s + x.durationMin, 0))}</td></tr>
             ${plan.generatedAt ? html`<tr><td class="muted">Erstellt</td><td>${dateMedium(plan.generatedAt.slice(0, 10))}</td></tr>` : ''}
@@ -638,6 +496,7 @@ export async function planPage({ params, query: q }) {
         </div>
         ${part.nav}
       </div>
+      ${view === 'week' && wx ? wx.weatherCard(plan, today) : ''}
       ${part.body}
       ${printView()}`);
     part.mount?.();
@@ -676,6 +535,26 @@ export async function planPage({ params, query: q }) {
     if (act === 'add') {
       const suggested = view === 'week' ? addDays(firstMonday(), weekIndex * 7) : today;
       openAddSessionModal(plan, { date: suggested < plan.startDate ? plan.startDate : suggested, onSaved: reload });
+    } else if (act === 'weather-refresh') {
+      const btn = e.target.closest('[data-act]');
+      await busy(btn, async () => {
+        try {
+          const res = await post(`/training/plans/${id}/weather`, {});
+          plan = res.plan;
+          saveOfflinePlan(plan);
+          toast(res.changes.length ? `${res.changes.length} ${res.changes.length === 1 ? 'Einheit' : 'Einheiten'} ans Wetter angepasst.` : 'Wetter geprüft, keine Änderung nötig.', 'success');
+          renderPage();
+        } catch (err) { toastError(err); }
+      });
+    } else if (act === 'weather-place') {
+      wx.openLocationModal({
+        onSaved: async () => {
+          try {
+            plan = (await post(`/training/plans/${id}/weather`, {})).plan;
+            renderPage();
+          } catch (err) { toastError(err); }
+        },
+      });
     } else if (act === 'export') {
       openExportModal(plan);
     } else if (act === 'replan') {
@@ -707,6 +586,16 @@ export async function planPage({ params, query: q }) {
   });
 
   main.addEventListener('change', async (e) => {
+    const env = e.target.closest('[data-plan-env]');
+    if (env && env.value) {
+      try {
+        plan = (await patch(`/training/plans/${id}`, { environment: env.value })).plan;
+        await loadWeatherUi();
+        toast(env.value === 'indoor' ? 'Plan auf drinnen umgestellt.' : 'Trainingsort geändert, das Wetter wird berücksichtigt.', 'success');
+        renderPage();
+      } catch (err) { toastError(err); }
+      return;
+    }
     const toggle = e.target.closest('[data-toggle-done]');
     if (!toggle) return;
     try {

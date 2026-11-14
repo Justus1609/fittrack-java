@@ -1,15 +1,18 @@
 package de.fittrack.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import de.fittrack.db.Database;
 import de.fittrack.domain.Dates;
 import de.fittrack.lib.Js;
 import de.fittrack.lib.Json;
 import de.fittrack.repository.BriefingRepository;
+import de.fittrack.repository.DrinkRepository;
 import de.fittrack.repository.MetricRepository;
 import de.fittrack.repository.NutritionRepository;
 import de.fittrack.repository.PlanRepository;
+import de.fittrack.repository.WorkoutRepository;
 import de.fittrack.service.ai.MealGenerator;
 import de.fittrack.service.ai.StreamSignal;
 import de.fittrack.service.food.FoodService;
@@ -50,7 +53,7 @@ public final class DemoDataService {
     public static ObjectNode clear(long userId) {
         long[] counts = new long[1];
         Database.transaction(() -> {
-            for (String table : List.of("body_metrics", "training_plans", "workouts", "food_log", "custom_foods", "meal_plans")) {
+            for (String table : List.of("body_metrics", "training_plans", "workouts", "food_log", "drink_log", "custom_foods", "meal_plans")) {
                 counts[0] += Database.update("DELETE FROM " + table + " WHERE user_id = ?", userId);
             }
             BriefingRepository.deleteForUser(userId);
@@ -106,6 +109,28 @@ public final class DemoDataService {
             }
         }
 
+        // ---------------------------------------------------------- Krafttraining (8 Wochen, Mo + Mi, Gewichte steigen)
+        int strength = 0;
+        String gymStart = Dates.addDays(Dates.startOfWeek(today), -49);
+        for (int week = 0; week < 8; week++) {
+            double p = week / 7.0;
+            for (int day : new int[] {0, 2}) {
+                String date = Dates.addDays(gymStart, week * 7L + day);
+                if (date.compareTo(today) >= 0) continue;
+                ArrayNode exercises = day == 0
+                        ? Json.arrOf(demoExercise("Kniebeuge", 3, 8, 50 + Math.round(p * 4) * 2.5),
+                                demoExercise("Bankdrücken", 3, 8, 40 + Math.round(p * 3) * 2.5),
+                                demoExercise("Langhantelrudern", 3, 10, 35 + Math.round(p * 3) * 2.5))
+                        : Json.arrOf(demoExercise("Kreuzheben", 3, 5, 70 + Math.round(p * 6) * 2.5),
+                                demoExercise("Schulterdrücken", 3, 8, 25 + Math.round(p * 2) * 2.5),
+                                demoExercise("Klimmzüge", 3, 5 + Math.round(p * 3), 0));
+                WorkoutRepository.createWorkout(userId, Json.obj("date", date, "sport", "strength", "source", "manual",
+                        "title", day == 0 ? "Gym: Beine & Drücken" : "Gym: Ziehen & Schultern", "durationMin", 50, "intensity", "mittel",
+                        "exercises", exercises));
+                strength++;
+            }
+        }
+
         // ---------------------------------------------------------- Ernährungstagebuch (14 Tage)
         ObjectNode catalog = LocalFoodProvider.catalog();
         Map<String, JsonNode> foodByRef = new HashMap<>();
@@ -137,6 +162,23 @@ public final class DemoDataService {
         }
         NutritionRepository.addLogEntries(userId, entries);
 
+        // ---------------------------------------------------------- Getränke (7 Tage, heute erst der Morgen)
+        int drinks = 0;
+        for (int i = 6; i >= 0; i -= 1) {
+            String date = Dates.addDays(today, -i);
+            List<ObjectNode> day = new ArrayList<>(List.of(
+                    Json.obj("kind", "coffee", "ml", 200, "caffeineMg", 90, "time", "07:30"),
+                    Json.obj("kind", "water", "ml", 500, "caffeineMg", 0, "time", "07:45")));
+            if (i > 0) {
+                day.add(Json.obj("kind", "water", "ml", 500, "caffeineMg", 0, "time", "11:00"));
+                day.add(Json.obj("kind", "tea", "ml", 250, "caffeineMg", 50, "time", "14:30"));
+                day.add(Json.obj("kind", "water", "ml", 250 * (1 + Math.round(random.getAsDouble() * 3)), "caffeineMg", 0, "time", "18:30"));
+                if (i % 3 == 0) day.add(Json.obj("kind", "espresso", "ml", 40, "caffeineMg", 80, "time", "16:00"));
+            }
+            for (ObjectNode d : day) DrinkRepository.add(userId, date, d);
+            drinks += day.size();
+        }
+
         // ---------------------------------------------------------- Essensplan für diese Woche
         MealPlanService.generateMealPlanForUser(userId, today, "all", 4, List.of(), p -> { }, new StreamSignal(), true);
 
@@ -144,7 +186,15 @@ public final class DemoDataService {
                 "metrics", metricCount,
                 "plan", Json.obj("id", plan.get("id"), "title", plan.get("title"), "sessions", plan.get("sessions").size(), "done", done, "eventDate", eventDate),
                 "foodLogEntries", entries.size(),
+                "drinks", drinks,
+                "strengthWorkouts", strength,
                 "mealPlans", 1);
+    }
+
+    private static ObjectNode demoExercise(String name, int sets, long reps, double kg) {
+        ArrayNode list = Json.arr();
+        for (int i = 0; i < sets; i++) list.add(Json.obj("reps", reps, "weightKg", kg));
+        return Json.obj("name", name, "sets", list);
     }
 
     private static int upsert(long userId, String date, String type, double value, String source) {

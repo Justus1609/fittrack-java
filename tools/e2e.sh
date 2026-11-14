@@ -122,9 +122,54 @@ MEAL=$(ndjson result "d['plan']['id']")
 req GET "/nutrition/meal-plans/$MEAL/shopping-list"
 [ "$(json "d['itemCount'] > 0")" = "True" ] && ok "Einkaufsliste mit $(json "d['itemCount']") Zutaten" || bad "Einkaufsliste"
 
+section "Krafttraining, Trinken, Kühlschrank"
+req POST /training/workouts "{\"date\":\"$TODAY\",\"sport\":\"strength\",\"durationMin\":50,\"exercises\":[{\"name\":\"Kniebeuge\",\"sets\":[{\"reps\":5,\"weightKg\":100},{\"reps\":5,\"weightKg\":100}]}]}"
+expect 201 "Krafttraining mit Sätzen gespeichert"
+req GET /training/strength
+[ "$(json "d['exercises'][0]['best']['e1rmKg']")" = "116.7" ] && ok "Kraft-Fortschritt: 1RM 116,7 kg (Epley)" || bad "Kraft-Fortschritt"
+req POST /training/workouts "{\"date\":\"$TODAY\",\"sport\":\"run\",\"durationMin\":30,\"exercises\":[{\"name\":\"X\",\"sets\":[{\"reps\":5}]}]}"
+expect 400 "Sätze nur beim Krafttraining"
+req POST /nutrition/drinks "{\"date\":\"$TODAY\",\"kind\":\"coffee\",\"time\":\"18:00\"}"
+expect 201 "Kaffee eingetragen"
+[ "$(json "d['caffeineMg']")" = "90" ] && [ "$(json "any(h['level']=='warning' for h in d['hints'])")" = "True" ] && ok "Koffein-Hinweis am Abend" || bad "Koffein-Hinweis"
+req POST /nutrition/drinks "{\"date\":\"$TODAY\",\"kind\":\"bier\"}"
+expect 400 "Unbekanntes Getränk abgelehnt"
+req POST /nutrition/fridge/suggest "{\"date\":\"$TODAY\",\"meal\":\"dinner\",\"fridge\":[\"haehnchenbrust\",\"reis\",\"brokkoli\",\"paprika\"]}"
+expect 200 "Kühlschrank-Rezepte"
+[ "$(json "len(d['recipes']) > 0 and d['target']['kcal'] > 0")" = "True" ] && ok "$(json "len(d['recipes'])") Rezepte für $(json "d['target']['kcal']") kcal ($(json "d['source']"))" || bad "Kühlschrank-Rezepte"
+req GET /nutrition/fridge
+[ "$(json "len(d['saved']['items'])")" = "4" ] && ok "Kühlschrank gespeichert" || bad "Kühlschrank gespeichert"
+
+section "Mahlzeit per Foto, Trainingsort und Wetter"
+FOTO=$(python3 -c "
+import base64, struct, zlib
+w, h = 320, 240
+rows = b''.join(b'\x00' + bytes([200, 160, 90]) * w for _ in range(h))
+def chunk(kind, data): return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data) & 0xffffffff)
+png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b'')
+print('data:image/png;base64,' + base64.b64encode(png).decode())")
+req POST /nutrition/photo "{\"image\":\"$FOTO\"}"
+expect 403 "Fotoerkennung ohne KI-Freigabe gesperrt"
+req PUT /weather/location '{"name":"Nirgendwo","lat":123,"lon":0}'
+expect 400 "Ungültiger Ort abgelehnt"
+req PUT /weather/location '{"name":"Leipzig","lat":51.33962,"lon":12.37129}'
+[ "$(json "d['location']['lat']")" = "51.34" ] && ok "Ort gespeichert, auf rund 1 km gerundet" || bad "Ort speichern"
+req POST /training/plans/generate "{\"goal\":\"5k\",\"level\":\"beginner\",\"startDate\":\"$TODAY\",\"days\":[1,3,5],\"weeks\":6,\"environment\":\"indoor\"}"
+INDOOR=$(ndjson result "d['plan']['id']")
+[ "$(ndjson result "all(s.get('place') == 'indoor' for s in d['plan']['sessions'] if s['sport'] == 'run')")" = "True" ] && ok "Plan „nur drinnen“: Läufe aufs Laufband" || bad "Plan nur drinnen"
+req POST "/training/plans/$INDOOR/weather" '{}'
+expect 400 "Drinnen-Plan braucht kein Wetter"
+req POST /training/plans/generate "{\"goal\":\"5k\",\"level\":\"beginner\",\"startDate\":\"$TODAY\",\"days\":[1,3,5],\"environment\":\"balkon\"}"
+expect 400 "Unbekannter Trainingsort abgelehnt"
+req DELETE /weather/location
+req GET /weather/location
+[ "$(json "d['location']")" = "None" ] && ok "Ort gelöscht" || bad "Ort löschen"
+req DELETE "/training/plans/$INDOOR"
+expect 200 "Drinnen-Plan gelöscht"
+
 section "Profilbild"
 req GET /avatar
-[ "$(json "len(d['items'])")" = "12" ] && ok "12 Avatar-Objekte, Serien: $(json "d['streaks']['nutrition']['current']") Tage, $(json "d['streaks']['training']['current']") Wochen" || bad "GET /avatar"
+[ "$(json "len(d['items'])")" = "13" ] && ok "13 Avatar-Objekte, Serien: $(json "d['streaks']['nutrition']['current']") Tage, $(json "d['streaks']['training']['current']") Wochen" || bad "GET /avatar"
 req PUT /avatar '{"mode":"avatar","hair":"curly","background":"mint"}'
 [ "$(json "d['user']['avatar']['hair']")" = "curly" ] && ok "Avatar gespeichert" || bad "Avatar speichern"
 req PUT /avatar '{"skin":"gruen"}'
@@ -167,7 +212,7 @@ req GET /profile/security
 req POST /profile/totp/setup "{\"password\":\"$PASSWORD\"}"
 [[ "$(json "d['otpauthUrl']")" == otpauth://totp/* ]] && ok "TOTP-Einrichtung startet" || bad "TOTP-Einrichtung"
 req GET /profile/export
-for key in avatar telegram bodyMetrics trainingPlans workouts foodLog mealPlans security; do
+for key in avatar telegram drinks bodyMetrics trainingPlans workouts foodLog mealPlans security; do
   [ "$(json "'$key' in d")" = "True" ] && ok "Export enthält $key" || bad "Export enthält $key"
 done
 

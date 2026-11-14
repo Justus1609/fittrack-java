@@ -2,7 +2,9 @@
 import { html } from '../lib/dom.js';
 import { duration, num } from '../lib/format.js';
 import { icon, SPORT_ICONS } from './icons.js';
+import { miniRunner, raceTrack, setRaceProgress } from './race.js';
 import { INTENSITIES, SPORTS } from '../../shared/constants.js';
+import { indoorLabel, sessionWeatherMark } from './weather.js';
 
 const STATUS_ICONS = { good: 'check-circle', warning: 'alert-triangle', serious: 'alert-circle', critical: 'x-circle' };
 
@@ -69,7 +71,7 @@ export function sessionCard(s) {
     <button type="button" class="session-card ${sportClass(s.sport)} ${s.status}" data-session="${s.id}"
             aria-label="${s.title}, ${SPORTS[s.sport] ?? ''}, ${sessionMeta(s)}${s.status === 'done' ? ', erledigt' : ''}">
       <span class="title">${s.title}</span>
-      <span class="meta">${sessionMeta(s)}</span>
+      <span class="meta">${sessionWeatherMark(s)}${sessionMeta(s)}</span>
     </button>`;
 }
 
@@ -80,6 +82,7 @@ export function sessionRow(s, { showDate = false, action = true } = {}) {
       <div class="grow">
         <div class="title">${s.title}${s.status === 'done' ? html` <span class="text-good">✓</span>` : ''}</div>
         <div class="meta">${showDate ? `${showDate} · ` : ''}${SPORTS[s.sport] ?? s.sport} · ${sessionMeta(s)}</div>
+        ${s.status === 'planned' && (s.weatherNote || s.place === 'indoor') ? html`<div class="meta wx-note">${sessionWeatherMark(s)}${s.weatherNote ?? `Drinnen: ${indoorLabel(s.sport)}`}</div>` : ''}
       </div>
       ${action && s.status !== 'done' ? html`<button type="button" class="btn btn-sm" data-complete="${s.id}">${icon('check', 'icon icon-sm')} Erledigt</button>` : ''}
     </div>`;
@@ -106,8 +109,9 @@ export function emptyState({ iconName = 'info', title, text, action }) {
   return html`<div class="empty">${icon(iconName)}<h3>${title}</h3>${text ? html`<p>${text}</p>` : ''}${action ?? ''}</div>`;
 }
 
-export function loadingBlock(text = 'Lädt …') {
-  return html`<div class="loading-block"><span class="spinner" aria-hidden="true"></span><span>${text}</span></div>`;
+/** Einfacher Ladezustand: minimalistischer Läufer mit Text. */
+export function loadingBlock(text = 'Lädt …', { size = 'md' } = {}) {
+  return html`<div class="loading-block" role="status">${miniRunner({ size })}<span>${text}</span></div>`;
 }
 
 export function legend(items) {
@@ -152,7 +156,7 @@ export function bindChartTables(root) {
 /** Wer hat den Plan erstellt: KI (Claude) oder Vorlagen-Generator. */
 export function aiBadge({ label, isAi }) {
   if (!label) return '';
-  return html`<span class="badge ${isAi ? 'badge-ai' : ''}">${icon(isAi ? 'sparkles' : 'layers', 'icon icon-sm')}${label}</span>`;
+  return html`<span class="badge">${label}</span>`;
 }
 
 /** Badge für einen gespeicherten Plan (Trainings- oder Essensplan). */
@@ -183,13 +187,16 @@ export function aiAccessNotice(aiStatus) {
     <p class="small muted">Noch ${num(t.remaining)} von ${num(t.limit)} Tokens in diesem Monat.</p></div>`;
 }
 
-/** Fortschrittsanzeige für KI-Generierungen (Text + Balken + vergangene Zeit). */
-export function progressPanel(title, text) {
+/**
+ * Fortschrittsanzeige für KI-Generierungen: Text, Rennstrecke mit Sportler (statt eines Balkens) und vergangene Zeit.
+ * @param sport run, bike oder swim (ohne Angabe zufällig)
+ */
+export function progressPanel(title, text, { sport } = {}) {
+  const pick = sport ?? ['run', 'bike', 'swim'][Math.floor(Math.random() * 3)];
   return html`<div class="card"><div class="generating">
-    <span class="spinner" aria-hidden="true"></span>
     <h2>${title}</h2>
     <p class="muted" data-progress-text aria-live="polite">${text}</p>
-    <div style="width:min(420px,100%)">${meter(2, { label: 'Fortschritt' })}</div>
+    ${raceTrack({ sport: pick, progress: 0.02, label: 'Fortschritt' })}
     <p class="tiny muted" data-progress-time></p>
     <button type="button" class="btn btn-sm" data-cancel>Abbrechen</button>
   </div></div>`;
@@ -198,9 +205,8 @@ export function progressPanel(title, text) {
 /** Aktualisiert ein progressPanel ohne Neuaufbau. */
 export function updateProgress(root, { message, progress }, startedAt) {
   const text = root.querySelector('[data-progress-text]');
-  const bar = root.querySelector('.meter > span');
   const time = root.querySelector('[data-progress-time]');
   if (message && text) text.textContent = message;
-  if (progress != null && bar) bar.style.width = `${Math.max(2, Math.round(progress * 100))}%`;
+  if (progress != null) setRaceProgress(root, Math.max(0.02, progress));
   if (time) time.textContent = `${Math.round((Date.now() - startedAt) / 1000)} s`;
 }

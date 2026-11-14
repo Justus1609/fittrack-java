@@ -80,6 +80,10 @@
       "size": "m"
     },
     {
+      "id": "drinks",
+      "size": "s"
+    },
+    {
       "id": "sleep",
       "size": "s"
     },
@@ -214,6 +218,11 @@
     "planned": "Geplant",
     "done": "Erledigt",
     "skipped": "Ausgelassen"
+  },
+  "TRAINING_PLACES": {
+    "both": "Drinnen & draußen",
+    "outdoor": "Nur draußen",
+    "indoor": "Nur drinnen"
   },
   "SEXES": {
     "male": "Männlich",
@@ -372,6 +381,13 @@
       "sizes": [
         "m",
         "l"
+      ]
+    },
+    "drinks": {
+      "title": "Trinken",
+      "sizes": [
+        "s",
+        "m"
       ]
     },
     "sleep": {

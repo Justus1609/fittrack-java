@@ -14,7 +14,9 @@ import de.fittrack.repository.PlanRepository;
 import de.fittrack.repository.WorkoutRepository;
 import de.fittrack.service.Analytics;
 import de.fittrack.service.Calculations;
+import de.fittrack.service.DrinkService;
 import de.fittrack.service.NutritionService;
+import de.fittrack.service.StrengthService;
 import de.fittrack.service.UserContext;
 
 import java.util.ArrayList;
@@ -75,11 +77,11 @@ public final class ChatTools {
                     Json.obj("type", "object", "properties", Json.obj("from", dateProp("Startdatum"), "to", dateProp("Enddatum")),
                             "required", Json.arrOf("from", "to"), "additionalProperties", false)),
             tool("get_workouts",
-                    "Absolvierte Trainings (manuell, aus dem Plan oder aus Apple Health) in einem Zeitraum (höchstens 120 Tage) mit Summen je Sportart.",
+                    "Absolvierte Trainings (manuell, aus dem Plan oder aus Apple Health) in einem Zeitraum (höchstens 120 Tage) mit Summen je Sportart; bei Krafttraining mit Übungen, Sätzen, Wiederholungen und Gewicht.",
                     Json.obj("type", "object", "properties", Json.obj("from", dateProp("Startdatum"), "to", dateProp("Enddatum")),
                             "required", Json.arrOf("from", "to"), "additionalProperties", false)),
             tool("get_nutrition_day",
-                    "Ernährungstagebuch eines Tages: Tagesziel, gegessene Kalorien und Makros, KCAL Battery und Mahlzeiten mit Lebensmitteln.",
+                    "Ernährungstagebuch eines Tages: Tagesziel, gegessene Kalorien und Makros, KCAL Battery, Mahlzeiten mit Lebensmitteln sowie Getränke (Menge, Trinkziel, Koffein).",
                     Json.obj("type", "object", "properties", Json.obj("date", dateProp("Tag (Standard: heute)")), "additionalProperties", false)),
             tool("get_nutrition_week",
                     "Wochenübersicht Ernährung: Kalorien gegessen vs. Ziel pro Tag, Wochenbilanz und geschätzte Gewichtsänderung.",
@@ -294,6 +296,12 @@ public final class ChatTools {
                         "distanceKm", distance == null || distance.isNull() ? null : distance,
                         "kcal", NutritionService.workoutKcal(w, ctx.weightKg()),
                         "source", sources.get(Json.str(w, "source"))));
+                JsonNode exercises = w.get("exercises");
+                if (exercises != null && exercises.isArray() && !exercises.isEmpty()) {
+                    ArrayNode lines = Json.arr();
+                    for (JsonNode e : exercises) lines.add(StrengthService.describe(e));
+                    ((ObjectNode) workouts.get(workouts.size() - 1)).set("exercises", lines);
+                }
             }
             return Json.obj("from", r.from(), "to", r.to(), "count", list.size(), "bySport", bySport, "workouts", workouts);
         });
@@ -319,7 +327,8 @@ public final class ChatTools {
                     "target", Json.obj("kcal", t.get("kcal"), "proteinG", t.get("protein"), "carbsG", t.get("carbs"), "fatG", t.get("fat")),
                     "eaten", Json.obj("kcal", e.get("kcal"), "proteinG", e.get("protein"), "carbsG", e.get("carbs"), "fatG", e.get("fat")),
                     "kcalBattery", Json.obj("remainingKcal", d.get("battery").get("remaining"), "percentLeft", d.get("battery").get("percent")),
-                    "meals", meals);
+                    "meals", meals,
+                    "drinks", drinksFor(userId, date));
         });
 
         HANDLERS.put("get_nutrition_week", (userId, input, today) -> {
@@ -337,6 +346,18 @@ public final class ChatTools {
                     "summary", Json.obj("loggedDays", s.get("loggedDays"), "balanceKcal", s.get("balance"),
                             "averageDeviationKcal", s.get("averageDeviation"), "estimatedWeightChangeKg", s.get("estimatedWeightChangeKg")));
         });
+    }
+
+    /** Getränke eines Tages für den Coach: Menge, Ziel und Koffein. */
+    private static ObjectNode drinksFor(long userId, String date) {
+        ObjectNode d = DrinkService.day(userId, date);
+        ArrayNode list = Json.arr();
+        for (JsonNode e : d.get("entries")) {
+            list.add((Json.str(e, "time") != null ? Json.str(e, "time") + " " : "") + Js.text(e.get("label")) + " " + e.get("ml").asInt() + " ml"
+                    + (e.get("caffeineMg").asInt() > 0 ? " (" + e.get("caffeineMg").asInt() + " mg Koffein)" : ""));
+        }
+        return Json.obj("totalMl", d.get("totalMl"), "goalMl", d.get("goalMl"), "caffeineMg", d.get("caffeineMg"),
+                "caffeineAtBedtimeMg", d.get("caffeineAtBedtimeMg"), "entries", list);
     }
 
     /** Führt ein Tool für den angemeldeten Nutzer aus. Wirft bei ungültiger Eingabe. */

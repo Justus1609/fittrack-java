@@ -2,15 +2,17 @@
 import { $, formValues, html, render } from '../lib/dom.js';
 import { apiUrl, del, get, patch, post, query } from '../lib/api.js';
 import { state } from '../lib/state.js';
-import { dateLong, duration, num } from '../lib/format.js';
+import { dateLong, dateShort, duration, num, weekdayShort } from '../lib/format.js';
 import { navigate } from '../lib/router.js';
 import { busy, confirmDialog, openModal, showFormError, toast, toastError } from '../ui/feedback.js';
 import { sessionMeta, sportLabel, status } from '../ui/components.js';
 import { icon } from '../ui/icons.js';
 import { addDays, todayISO } from '../../shared/dates.js';
 import { INTENSITIES, SESSION_STATUS, SPORTS } from '../../shared/constants.js';
+import { exercisesList, exercisesSummary, loadStrength } from './strength-text.js';
+import { indoorLabel, OUTDOOR_SPORTS, WEATHER_STATUS, weatherFacts } from '../ui/weather.js';
 
-const FEELINGS = ['😫', '😕', '😐', '🙂', '😄'];
+const FEELINGS = ['Sehr schwer', 'Schwer', 'Okay', 'Gut', 'Sehr gut'];
 
 function sessionFormFields(s = {}, { minDate, maxDate } = {}) {
   return html`
@@ -30,8 +32,25 @@ function sessionFormFields(s = {}, { minDate, maxDate } = {}) {
       <div class="field"><label for="sf-int">Intensität</label>
         <select class="select" id="sf-int" name="intensity">${Object.entries(INTENSITIES).map(([k, v]) => html`<option value="${k}" ${k === (s.intensity ?? 'locker') ? 'selected' : ''}>${v.label} (${v.zone})</option>`)}</select></div>
     </div>
+    <div class="field" data-place-field ${OUTDOOR_SPORTS.includes(s.sport ?? 'run') ? '' : 'hidden'}><label for="sf-place">Ort</label>
+      <select class="select" id="sf-place" name="place">
+        <option value="">Keine Angabe</option>
+        <option value="outdoor" ${s.place === 'outdoor' ? 'selected' : ''}>Draußen</option>
+        <option value="indoor" ${s.place === 'indoor' ? 'selected' : ''}>Drinnen (${indoorLabel(s.sport ?? 'run')})</option>
+      </select>
+      <span class="hint">Von Hand gewählt: Das Wetter ändert diese Einheit dann nicht mehr automatisch.</span></div>
     <div class="field"><label for="sf-desc">Beschreibung</label>
       <textarea class="textarea" id="sf-desc" name="description" maxlength="1000">${s.description ?? ''}</textarea></div>`;
+}
+
+/** Ortsfeld nur bei Sportarten, die draußen stattfinden können. */
+function bindPlaceField(form) {
+  form.addEventListener('change', (e) => {
+    if (e.target.name !== 'sport') return;
+    const field = form.querySelector('[data-place-field]');
+    field.hidden = !OUTDOOR_SPORTS.includes(e.target.value);
+    if (field.hidden) form.place.value = '';
+  });
 }
 
 function readSessionForm(form) {
@@ -44,7 +63,22 @@ function readSessionForm(form) {
     distanceKm: v.distanceKm === '' ? null : Number(v.distanceKm),
     intensity: v.intensity,
     description: v.description,
+    place: v.place || undefined,
   };
+}
+
+/** Wetter einer Einheit für den Detail-Dialog. */
+function sessionWeatherDetails(s) {
+  if (!s.weather && s.place !== 'indoor' && !s.weatherMove) return '';
+  const w = s.weather;
+  const st = w ? WEATHER_STATUS[w.status] : null;
+  return html`<div class="wx-detail">
+    ${w ? html`<div class="row wrap" style="gap:8px">${icon(w.icon)}<strong>${w.label}</strong><span class="small muted">${weatherFacts(w)}</span>${st ? status(st.level, st.label) : ''}</div>
+      ${w.reasons?.length ? html`<div class="small muted mt-4">${w.reasons.join(' · ')}</div>` : ''}` : ''}
+    ${s.weatherNote ? html`<div class="small mt-4 with-icon">${icon('info', 'icon icon-sm')} ${s.weatherNote}</div>` : ''}
+    ${s.place === 'indoor' && !s.weatherNote ? html`<div class="small mt-4 with-icon">${icon('home', 'icon icon-sm')} Drinnen geplant</div>` : ''}
+    ${s.weatherMove ? html`<div class="tiny muted mt-4">Ursprünglich am ${weekdayShort(s.weatherMove.from)} ${dateShort(s.weatherMove.from)} geplant.</div>` : ''}
+  </div>`;
 }
 
 /** Neue Einheit in einem Plan anlegen. */
@@ -56,6 +90,7 @@ export function openAddSessionModal(plan, { date, onSaved } = {}) {
     actions: html`<button class="btn" type="button" data-close>Abbrechen</button><button class="btn btn-primary" type="submit" form="session-form">Speichern</button>`,
   });
   const form = $('#session-form', dialog);
+  bindPlaceField(form);
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     await busy(dialog.querySelector('[form=session-form]'), async () => {
@@ -104,13 +139,15 @@ export function openSessionModal(session, { onChanged } = {}) {
           ${s.kcalEstimate ? html`<span class="badge">${icon('flame', 'icon icon-sm')}ca. ${num(s.kcalEstimate)} kcal</span>` : ''}
           ${st ? status(st[0], st[1]) : ''}
         </div>
+        ${sessionWeatherDetails(s)}
         ${s.description ? html`<p>${s.description}</p>` : ''}
         ${s.steps?.length ? html`<div><h3 class="small muted" style="margin-bottom:8px">Ablauf</h3>
           <ol class="steps-list">${s.steps.map((st2) => html`<li><span>${st2.label}${st2.intensity ? html` <span class="muted">· ${st2.intensity}${zoneRange(zones, st2.intensity) ? ` (${zoneRange(zones, st2.intensity)})` : ''}</span>` : ''}</span><span class="dur">${st2.durationMin ? duration(st2.durationMin) : ''}</span></li>`)}</ol></div>` : ''}
-        ${s.status === 'done' && s.actual ? html`<div class="card" style="padding:14px;background:var(--surface-2)">
+        ${s.status === 'done' && s.actual ? html`<div class="card" style="padding:16px;background:var(--surface-2)">
           <div class="small"><strong>Absolviert:</strong> ${s.actual.durationMin ? duration(s.actual.durationMin) : duration(s.durationMin)}
           ${s.actual.distanceKm ? ` · ${num(s.actual.distanceKm, 1)} km` : ''}${s.actual.feeling ? ` · Gefühl ${FEELINGS[s.actual.feeling - 1]}` : ''}${s.actual.source ? ` · aus ${s.actual.source}` : ''}</div>
-          ${s.actual.notes ? html`<div class="small muted mt-4">${s.actual.notes}</div>` : ''}</div>` : ''}
+          ${s.actual.notes ? html`<div class="small muted mt-4">${s.actual.notes}</div>` : ''}
+          ${s.actual.exercises?.length ? html`<div class="mt-12"><div class="tiny muted">${exercisesSummary(s.actual.exercises)}</div>${exercisesList(s.actual.exercises)}</div>` : ''}</div>` : ''}
         <div class="row-between wrap" style="border-top:1px solid var(--border);padding-top:16px">
           <div class="row wrap">
             ${s.status !== 'done' ? html`<button type="button" class="btn btn-primary" data-act="done">${icon('check', 'icon icon-sm')} Erledigt</button>` : ''}
@@ -137,7 +174,8 @@ export function openSessionModal(session, { onChanged } = {}) {
             <div class="input-group"><input class="input" id="df-dist" name="distanceKm" type="number" step="0.1" min="0" max="400" value="${s.distanceKm ?? ''}"><span class="unit">km</span></div></div>
         </div>
         <div class="field"><span class="label">Wie hat es sich angefühlt?</span>
-          <div class="feeling">${FEELINGS.map((f, i) => html`<label><input type="radio" name="feeling" value="${i + 1}" ${i === 3 ? 'checked' : ''}><span aria-label="Stufe ${i + 1} von 5">${f}</span></label>`)}</div></div>
+          <div class="feeling">${FEELINGS.map((f, i) => html`<label><input type="radio" name="feeling" value="${i + 1}" ${i === 3 ? 'checked' : ''}><span>${f}</span></label>`)}</div></div>
+        ${s.sport === 'strength' ? html`<div class="field"><span class="label">Übungen und Sätze</span><div data-exercises>${icon('clock', 'icon icon-sm')} <span class="small muted">Lädt deine letzten Werte …</span></div></div>` : ''}
         <div class="field"><label for="df-notes">Notiz</label><textarea class="textarea" id="df-notes" name="notes" maxlength="500"></textarea></div>
         <div data-error></div>
         <div class="row" style="justify-content:flex-end">
@@ -146,6 +184,13 @@ export function openSessionModal(session, { onChanged } = {}) {
         </div>
       </form>`);
     const form = $('#done-form', body);
+    let editor = null;
+    if (s.sport === 'strength') {
+      Promise.all([loadStrength(), import('./strength.js')]).then(([overview, { exercisesFromSteps, mountExerciseEditor }]) => {
+        const box = $('[data-exercises]', form);
+        if (box) editor = mountExerciseEditor(box, { overview, initial: exercisesFromSteps(s.steps, overview) });
+      });
+    }
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const v = formValues(form);
@@ -158,10 +203,11 @@ export function openSessionModal(session, { onChanged } = {}) {
               distanceKm: v.distanceKm ? Number(v.distanceKm) : null,
               feeling: v.feeling ? Number(v.feeling) : null,
               notes: v.notes || null,
+              exercises: editor ? editor.value() : undefined,
             },
           });
           current = res.session;
-          toast('Stark! Einheit erledigt.', 'success');
+          toast('Einheit als erledigt gespeichert', 'success');
           onChanged?.();
           showDetails();
         } catch (err) { showFormError($('[data-error]', form), err); }
@@ -174,6 +220,7 @@ export function openSessionModal(session, { onChanged } = {}) {
       <div class="row" style="justify-content:flex-end"><button type="button" class="btn" data-act="back">Abbrechen</button>
       <button type="submit" class="btn btn-primary">Speichern</button></div></form>`);
     const form = $('#edit-form', body);
+    bindPlaceField(form);
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       await busy(form.querySelector('[type=submit]'), async () => {
@@ -252,14 +299,14 @@ export function openManualPlanModal() {
 }
 
 /** Ein absolviertes Training ohne Plan eintragen. */
-export function openWorkoutModal({ onSaved } = {}) {
+export function openWorkoutModal({ onSaved, sport = 'run' } = {}) {
   const { dialog, close } = openModal({
     title: 'Training eintragen',
     subtitle: 'Zählt für Energielevel und Kalorienbilanz.',
     content: html`<form class="form" id="workout-form">
       <div class="form-row">
         <div class="field"><label for="wf-date">Datum</label><input class="input" id="wf-date" name="date" type="date" value="${todayISO()}" max="${todayISO()}" required></div>
-        <div class="field"><label for="wf-sport">Sportart</label><select class="select" id="wf-sport" name="sport">${Object.entries(SPORTS).map(([k, v]) => html`<option value="${k}">${v}</option>`)}</select></div>
+        <div class="field"><label for="wf-sport">Sportart</label><select class="select" id="wf-sport" name="sport">${Object.entries(SPORTS).map(([k, v]) => html`<option value="${k}" ${k === sport ? 'selected' : ''}>${v}</option>`)}</select></div>
       </div>
       <div class="field"><label for="wf-title">Titel (optional)</label><input class="input" id="wf-title" name="title" maxlength="100"></div>
       <div class="form-row form-row-3">
@@ -267,12 +314,27 @@ export function openWorkoutModal({ onSaved } = {}) {
         <div class="field"><label for="wf-dist">Distanz</label><div class="input-group"><input class="input" id="wf-dist" name="distanceKm" type="number" step="0.1" min="0"><span class="unit">km</span></div></div>
         <div class="field"><label for="wf-int">Intensität</label><select class="select" id="wf-int" name="intensity">${Object.entries(INTENSITIES).map(([k, v]) => html`<option value="${k}" ${k === 'mittel' ? 'selected' : ''}>${v.label}</option>`)}</select></div>
       </div>
+      <div class="field" data-strength-field hidden><span class="label">Übungen und Sätze</span><div data-exercises></div></div>
       <div class="field"><label for="wf-kcal">Kalorien (optional)</label><div class="input-group"><input class="input" id="wf-kcal" name="kcal" type="number" min="0" max="10000"><span class="unit">kcal</span></div>
         <span class="hint">Leer lassen, dann schätzen wir den Verbrauch über MET-Werte.</span></div>
       <div data-error></div></form>`,
     actions: html`<button class="btn" type="button" data-close>Abbrechen</button><button class="btn btn-primary" type="submit" form="workout-form">Speichern</button>`,
   });
   const form = $('#workout-form', dialog);
+  // Krafttraining: Übungen mit Sätzen, „letztes Mal“ als Vorgabe
+  let editor = null;
+  const strengthField = $('[data-strength-field]', form);
+  const toggleStrength = async () => {
+    const on = form.sport.value === 'strength';
+    strengthField.hidden = !on;
+    if (on && !editor) {
+      editor = { value: () => [] };
+      const [overview, { mountExerciseEditor }] = await Promise.all([loadStrength(), import('./strength.js')]);
+      editor = mountExerciseEditor($('[data-exercises]', form), { overview });
+    }
+  };
+  form.sport.addEventListener('change', toggleStrength);
+  toggleStrength();
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const v = formValues(form);
@@ -283,6 +345,7 @@ export function openWorkoutModal({ onSaved } = {}) {
           durationMin: Number(v.durationMin),
           distanceKm: v.distanceKm ? Number(v.distanceKm) : undefined,
           kcal: v.kcal ? Number(v.kcal) : undefined,
+          exercises: v.sport === 'strength' && editor ? editor.value() : undefined,
         });
         toast('Training gespeichert.', 'success');
         close();

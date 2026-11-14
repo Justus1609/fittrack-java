@@ -4,7 +4,7 @@
  */
 import { $, $$, html, render } from '../lib/dom.js';
 import { get, patch, post, put, query } from '../lib/api.js';
-import { dateLong, firstName, greeting } from '../lib/format.js';
+import { dateLong } from '../lib/format.js';
 import { state } from '../lib/state.js';
 import { navigate } from '../lib/router.js';
 import { mountPage, pageHeader } from '../ui/layout.js';
@@ -18,6 +18,7 @@ import { startTour, tourSeen } from '../ui/tour.js';
 import { avatarView } from '../ui/avatar.js';
 import { paintStreaks } from '../ui/rewards.js';
 import { todayISO } from '../../shared/dates.js';
+import { addDrink } from './drinks.js';
 import { DEFAULT_DASHBOARD, WIDGETS } from '../../shared/constants.js';
 
 const SIZE_LABEL = { s: 'S', m: 'M', l: 'L' };
@@ -25,11 +26,9 @@ const SIZE_NAME = { s: 'klein', m: 'mittel', l: 'breit' };
 
 export async function dashboardPage() {
   const today = todayISO();
-  const name = firstName(state.user?.profile?.name);
   const main = mountPage('dashboard', html`
     ${pageHeader({
-      eyebrow: dateLong(today),
-      title: `${greeting()}${name ? `, ${name}` : ''}`,
+      title: dateLong(today),
       media: html`<a class="avatar-link" href="#/profile" aria-label="Zum Profil">${avatarView(state.user, { size: 'lg' })}</a>`,
       actions: html`<a class="streaks streaks-pill" href="#/profile" aria-label="Deine Serien – zum Profil" data-streaks></a>
         <button type="button" class="btn" data-edit>${icon('sliders', 'icon icon-sm')} Anpassen</button>`,
@@ -176,6 +175,20 @@ export async function dashboardPage() {
         try {
           const res = await post('/ai/briefing', { date: today });
           data.briefing = res.briefing;
+          renderGrid();
+        } catch (err) { toastError(err); }
+      });
+      return;
+    }
+
+    // Trinken: ein Tipp = 250 ml Wasser
+    const drinkBtn = e.target.closest('[data-drink-quick]');
+    if (drinkBtn) {
+      e.stopPropagation();
+      await busy(drinkBtn, async () => {
+        try {
+          const day = await addDrink({ date: today, kind: 'water', ml: 250 });
+          data.drinks = { ...data.drinks, ...day };
           renderGrid();
         } catch (err) { toastError(err); }
       });

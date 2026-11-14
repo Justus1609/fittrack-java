@@ -11,7 +11,7 @@ import { showRecoveryCodes } from '../ui/security.js';
 import { qrSvg } from '../ui/qr.js';
 import { startTour } from '../ui/tour.js';
 import { clearOffline } from '../lib/offline.js';
-import { meter, status } from '../ui/components.js';
+import { loadingBlock, meter, status } from '../ui/components.js';
 import { icon } from '../ui/icons.js';
 import { avatarView } from '../ui/avatar.js';
 import { daysText, loadRewards, nextItem, weeksText } from '../ui/rewards.js';
@@ -212,7 +212,7 @@ export async function profilePage() {
   });
 }
 
-const loadingSmall = () => html`<div class="loading-block"><span class="spinner" aria-hidden="true"></span><span>Lädt …</span></div>`;
+const loadingSmall = () => loadingBlock('Lädt …', { size: 'sm' });
 
 /** Passwort abfragen (für sicherheitsrelevante Aktionen). Liefert das Passwort oder null. */
 function askPassword({ title, subtitle, confirmLabel = 'Weiter', danger = false }) {
@@ -430,7 +430,7 @@ async function renderDemo(box, user) {
     return;
   }
   render(box, html`
-    <div class="card-header"><div><h2>Ausprobieren</h2><div class="sub">Beispieldaten und Rundgang durch die App</div></div>${icon('sparkles')}</div>
+    <div class="card-header"><div><h2>Ausprobieren</h2><div class="sub">Beispieldaten und Rundgang durch die App</div></div>${icon('layers')}</div>
     <p class="small muted">90 Tage Körperdaten, ein laufender Halbmarathon-Plan, zwei Wochen Ernährungstagebuch und ein Essensplan – erzeugt ohne KI, also ohne Kosten.</p>
     <div class="row wrap mt-12">
       <button type="button" class="btn ${data.hasData ? '' : 'btn-primary'}" data-demo="load">${icon('download', 'icon icon-sm')} Beispieldaten laden</button>

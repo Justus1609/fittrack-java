@@ -180,6 +180,112 @@ await step('Essensplan mit Einkaufsliste', async () => {
   await closeModal();
 });
 
+await step('Trinken: Wasser antippen, Ziel und Einträge', async () => {
+  await go('/nutrition');
+  await noLoading();
+  await page.waitForSelector('[data-drinks-box] [data-drink="water"]');
+  const before = await page.locator('[data-drinks-box] .stat-value').first().textContent();
+  await page.locator('[data-drinks-box] [data-drink="water"]').first().click();
+  await page.waitForFunction((old) => document.querySelector('[data-drinks-box] .stat-value')?.textContent !== old, before);
+  await shot('10b-trinken');
+});
+
+await step('Kühlschrank: Zutaten wählen, Rezepte nach offenen Nährwerten, ins Tagebuch', async () => {
+  await go('/nutrition?tab=kuehlschrank');
+  await page.waitForSelector('[data-fridge-toggle="haehnchenbrust"]');
+  for (const id of ['haehnchenbrust', 'reis', 'brokkoli', 'paprika']) {
+    const chip = page.locator(`[data-fridge-picker] [data-fridge-toggle="${id}"]`);
+    if ((await chip.getAttribute('aria-pressed')) !== 'true') await chip.click();
+  }
+  // Mahlzeit fest wählen: Vorausgewählt ist die nächste nach Uhrzeit, morgens also das Frühstück
+  await page.check('#fridge-form input[name=meal][value=dinner]', { force: true });
+  await page.click('#fridge-form [type=submit]');
+  await page.waitForSelector('.fridge-recipe');
+  await shot('10c-kuehlschrank');
+  await page.click('[data-fridge-apply="0"]');
+  await page.waitForSelector('.toast-success');
+});
+
+await step('Krafttraining mit Sätzen eintragen, Kraft-Fortschritt mit Diagramm', async () => {
+  await go('/training');
+  await noLoading();
+  await page.click('[data-action="workout"]');
+  await page.selectOption('#wf-sport', 'strength');
+  await page.waitForSelector('[data-ex-name="0"]');
+  await page.fill('[data-ex-name="0"]', 'Kniebeuge');
+  for (let j = 0; j < 3; j += 1) await page.fill(`[data-set-kg="0:${j}"]`, '60');
+  await page.click('[form=workout-form]');
+  await page.waitForSelector('dialog[open]', { state: 'detached' });
+  await page.waitForSelector('[data-strength] #strength-chart');
+  await shot('10d-kraft');
+});
+
+await step('Mahlzeit per Foto: ohne KI der Hinweis, mit KI Vorschau und Übernehmen', async () => {
+  await go('/nutrition');
+  await noLoading();
+  await page.locator('[data-add]').first().click();
+  await page.click('dialog[open] [data-mode="photo"]');
+  await page.waitForSelector('dialog[open] [data-photo] .notice, dialog[open] [data-photo] .status');
+  await closeModal();
+  // Mit KI-Freigabe (nachgestellt, der Testserver hat keinen API-Key): Foto verkleinern, schicken, Vorschau übernehmen
+  let sent = null;
+  await page.route('**/api/ai/status', (route) => route.fulfill({ json: { canUseAi: true, mode: 'claude', status: 'approved', tokens: { remaining: 100000 } } }));
+  await page.route('**/api/nutrition/photo', (route) => {
+    sent = route.request().postDataJSON();
+    route.fulfill({ json: { source: 'ai', isFood: true, dish: 'Reis mit Gemüse', confidence: 'mittel', notice: null, unmatched: ['Soße'], items: [
+      { text: 'Reis, gut 1 Tasse', foodRef: 'mock:reis', name: 'Reis', grams: 180, per100: { kcal: 130, protein: 2.7, carbs: 28, fat: 0.3 } },
+      { text: 'Brokkoli', foodRef: 'mock:brokkoli', name: 'Brokkoli', grams: 120, per100: { kcal: 34, protein: 2.8, carbs: 7, fat: 0.4 } },
+    ] } });
+  });
+  try {
+    await page.locator('[data-add]').first().click();
+    await page.click('dialog[open] [data-mode="photo"]');
+    await page.waitForSelector('#photo-form');
+    const picture = await page.screenshot();
+    await page.setInputFiles('#photo-form [data-file="gallery"]', { name: 'teller.png', mimeType: 'image/png', buffer: picture });
+    await page.waitForSelector('#photo-form [data-preview]:not([hidden])');
+    await page.fill('#ph-note', 'halbe Portion');
+    await page.click('#photo-form [type=submit]');
+    await page.waitForSelector('dialog[open] .parsed-list li');
+    if (!sent?.image?.startsWith('data:image/jpeg;base64,')) throw new Error('Foto nicht als JPEG verschickt');
+    if (sent.image.length > 1_400_000) throw new Error('Foto nicht verkleinert');
+    if (sent.note !== 'halbe Portion') throw new Error('Hinweis fehlt');
+    if (!(await page.locator('dialog[open] h3', { hasText: 'Reis mit Gemüse' }).count())) throw new Error('Gericht fehlt');
+    await shot('10e-foto');
+    await page.click('[data-save-parsed]');
+    await page.waitForSelector('dialog[open]', { state: 'detached' });
+  } finally {
+    await page.unroute('**/api/ai/status');
+    await page.unroute('**/api/nutrition/photo');
+  }
+});
+
+await step('Trainingsplan mit Ort und Wetter: drinnen & draußen, Wetterkarte', async () => {
+  // Ortssuche nachgestellt (unabhängig vom Internet); die Vorhersage holt der Server
+  await page.route('**/api/weather/places*', (route) => route.fulfill({ json: { places: [
+    { name: 'Berlin', region: 'Berlin', country: 'Deutschland', lat: 52.52, lon: 13.41, label: 'Berlin, Deutschland' }] } }));
+  try {
+    await go('/training/new');
+    await page.waitForSelector('#wx-q');
+    await page.fill('#wx-q', 'Berlin');
+    await page.click('[data-location] [data-place="0"]');
+    await page.waitForSelector('.wx-place');
+    if (!(await page.locator('input[name=environment][value=both]').isChecked())) throw new Error('„Drinnen & draußen“ nicht vorausgewählt');
+    await page.click('input[name=goal][value="10k"]', { force: true });
+    await shot('10f-plan-wetter-formular');
+    await page.click('#gen-form [type=submit]');
+    await page.waitForURL(/#\/training\/plan\//, { timeout: 30000 });
+    await page.waitForSelector('.wx-card');
+    const days = await page.locator('.wx-strip .wx-day').count();
+    if (days && days !== 16) throw new Error(`${days} statt 16 Tage`);
+    await shot('10g-plan-wetter');
+    await page.click('[data-act="weather-refresh"]');
+    await page.waitForSelector('.toast');
+  } finally {
+    await page.unroute('**/api/weather/places*');
+  }
+});
+
 await step('Profil: Sicherheit, QR-Code für die Zwei-Faktor-Einrichtung, Kalender-Abo', async () => {
   await go('/profile');
   await page.waitForSelector('[data-sec="totp-on"]');

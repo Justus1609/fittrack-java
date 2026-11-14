@@ -238,3 +238,15 @@ CREATE TABLE IF NOT EXISTS telegram_deliveries (
   sent_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   PRIMARY KEY (user_id, date, meal)
 );
+
+-- ---------------------------------------------------------------------
+-- Trinken: Wasser, Kaffee, Tee … mit Menge, Koffein und Uhrzeit
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS drink_log (
+  id         INTEGER PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  date       TEXT NOT NULL,                -- JJJJ-MM-TT
+  data_enc   TEXT NOT NULL,                -- Getränk, Menge (ml), Koffein (mg), Uhrzeit (verschlüsselt)
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS idx_drink_log_user_date ON drink_log(user_id, date);

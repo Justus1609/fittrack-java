@@ -16,10 +16,10 @@ function authLayout(content) {
       <aside class="auth-aside">
         <a class="brand" href="#/login"><span class="brand-mark">${icon('pulse')}</span>FitTrack</a>
         <div>
-          <h1>Training, Körper und Ernährung an einem Ort.</h1>
-          <p>Plane dein Training, behalte deine Körperdaten im Blick und erreiche deine Ziele – vom ersten 5-km-Lauf bis zum Triathlon.</p>
+          <h1>Vom ersten 5-km-Lauf bis zum Triathlon</h1>
+          <p>Trainingsplan, Körperdaten und Ernährungstagebuch in einer App. Jeden Morgen siehst du, wie viel Training heute drin ist.</p>
           <ul class="auth-features">
-            <li>${icon('sparkles')}<span>Trainings- und Essenspläne per KI, automatisch auf Sicherheit geprüft</span></li>
+            <li>${icon('shield')}<span>Trainings- und Essenspläne per KI, automatisch auf Sicherheit geprüft</span></li>
             <li>${icon('battery')}<span>KCAL Battery und Energielevel zeigen dir, wo du heute stehst</span></li>
             <li>${icon('lock')}<span>Gesundheitsdaten werden verschlüsselt gespeichert</span></li>
           </ul>
@@ -37,8 +37,7 @@ export function loginPage({ query: q } = {}) {
   // Schritt 1: E-Mail und Passwort
   function showPassword(prefillEmail = '') {
     render(card, html`
-      <h2>Willkommen zurück</h2>
-      <p class="muted mt-4">Melde dich an, um dein Dashboard zu sehen.</p>
+      <h2>Bei FitTrack anmelden</h2>
       <form class="form mt-24" id="login-form" novalidate>
         <div class="field">
           <label for="login-email">E-Mail</label>
@@ -306,7 +305,7 @@ export function registerPage() {
         showRecoveryCodes(recoveryCodes ?? [], {
           onClose: () => {
             navigate('/dashboard');
-            if (user.aiStatus !== 'approved') toast('Willkommen! Dein KI-Zugang wird von einem Admin freigegeben. Bis dahin entstehen Pläne ohne KI.', 'info');
+            if (user.aiStatus !== 'approved') toast('Konto angelegt. Dein KI-Zugang wird von einem Admin freigegeben. Bis dahin entstehen Pläne ohne KI.', 'info');
           },
         });
       } catch (err) {

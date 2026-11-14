@@ -18,6 +18,9 @@ import de.fittrack.lib.Validate;
 import de.fittrack.repository.NutritionRepository;
 import de.fittrack.repository.UserRepository;
 import de.fittrack.service.AiAccess;
+import de.fittrack.service.DrinkService;
+import de.fittrack.service.FoodPhotoService;
+import de.fittrack.service.FridgeService;
 import de.fittrack.service.MealPlanService;
 import de.fittrack.service.NutritionService;
 import de.fittrack.service.ai.AiProviders;
@@ -85,6 +88,35 @@ public class NutritionServlet extends ApiServlet {
         post("/nutrition/log/copy", this::copyLog);
         // Freitext (F2): nur Vorschau, gespeichert wird erst nach Bestätigung über POST /nutrition/log
         post("/nutrition/parse", this::parseText);
+        // Mahlzeit per Foto: nur Vorschau, das Foto wird nicht gespeichert
+        post("/nutrition/photo", r -> {
+            ObjectNode body = r.bodyObject();
+            User user = UserRepository.findById(r.userId());
+            FoodPhotoService.assertAvailable(user);
+            FoodPhotoService.Photo photo = FoodPhotoService.decode(body.get("image"));
+            String note = Validate.textOpt(body.get("note"), "Hinweis", FoodPhotoService.MAX_NOTE);
+            return FoodPhotoService.recognize(user, photo, note);
+        });
+
+        // ---------------------------------------------------------- Trinken und Koffein
+        get("/nutrition/drinks", r -> DrinkService.day(r.userId(), BodyServlet.dateParam(r)));
+        post("/nutrition/drinks", r -> {
+            r.status(201);
+            return DrinkService.add(r.userId(), r.bodyObject());
+        });
+        delete("/nutrition/drinks/:id", r -> {
+            DrinkService.delete(r.userId(), r.idParam("id"));
+            return Json.obj("ok", true);
+        });
+
+        // ---------------------------------------------------------- Rezepte aus dem Kühlschrank
+        get("/nutrition/fridge", r -> FridgeService.foods(UserRepository.findById(r.userId())));
+        put("/nutrition/fridge", r -> {
+            ObjectNode body = r.bodyObject();
+            FridgeInput in = fridgeInput(body);
+            return Json.obj("saved", FridgeService.save(r.userId(), in.fridge(), in.diet(), in.exclude()));
+        });
+        post("/nutrition/fridge/suggest", this::fridgeSuggest);
 
         // ---------------------------------------------------------- Essenspläne
         get("/nutrition/meal-plans", r -> {
@@ -243,6 +275,30 @@ public class NutritionServlet extends ApiServlet {
         }
         if (!source.equals("ai")) matches = FoodTextParser.parseWithoutAi(text, unmatched);
         return Json.obj("source", source, "items", FoodTextParser.enrich(r.userId(), matches), "unmatched", Json.arr(unmatched), "notice", notice);
+    }
+
+    /** Rezeptideen aus vorhandenen Zutaten, passend zu den heute noch offenen Nährwerten. */
+    private record FridgeInput(List<String> fridge, String diet, List<String> exclude) {
+    }
+
+    private static FridgeInput fridgeInput(ObjectNode body) {
+        List<String> fridge = new ArrayList<>();
+        for (JsonNode f : Validate.array(body.get("fridge"), "Zutaten", FridgeService.MAX_FRIDGE_ITEMS, true)) {
+            fridge.add(Validate.text(f, "Zutat", 60));
+        }
+        JsonNode dietValue = body.get("diet");
+        String diet = Validate.oneOf(dietValue == null || dietValue.isNull() ? Json.node("all") : dietValue, "Ernährungsform", Constants.DIETS);
+        List<String> exclude = new ArrayList<>();
+        for (JsonNode a : Validate.array(body.get("exclude"), "Ausschlüsse", 10, true)) exclude.add(Validate.oneOf(a, "Ausschluss", Constants.ALLERGENS));
+        return new FridgeInput(fridge, diet, exclude);
+    }
+
+    private JsonNode fridgeSuggest(ApiRequest r) {
+        ObjectNode body = r.bodyObject();
+        String date = Validate.date(body.get("date"), "Datum").notAfter(Dates.todayIso()).get();
+        String meal = Validate.oneOf(body.get("meal"), "Mahlzeit", Constants.MEALS);
+        FridgeInput in = fridgeInput(body);
+        return FridgeService.suggest(r.userId(), new FridgeService.Request(date, meal, in.fridge(), in.diet(), in.exclude()));
     }
 
     private JsonNode generateMealPlan(ApiRequest r) throws Exception {

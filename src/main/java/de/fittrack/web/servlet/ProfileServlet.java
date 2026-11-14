@@ -21,6 +21,7 @@ import de.fittrack.repository.User;
 import de.fittrack.repository.UserRepository;
 import de.fittrack.repository.WorkoutRepository;
 import de.fittrack.service.AvatarService;
+import de.fittrack.service.DrinkService;
 import de.fittrack.service.CalendarService;
 import de.fittrack.service.DemoDataService;
 import de.fittrack.service.SecurityService;
@@ -187,6 +188,7 @@ public class ProfileServlet extends ApiServlet {
                 "workouts", Json.arr(WorkoutRepository.listWorkouts(userId, null, null)),
                 "foodLog", Json.arr(NutritionRepository.listLogEntries(userId, "0000-01-01", "9999-12-31")),
                 "customFoods", Json.arr(NutritionRepository.listCustomFoods(userId)),
+                "drinks", DrinkService.exportData(userId),
                 "mealPlans", Json.arr(NutritionRepository.listMealPlans(userId)),
                 "dailyBriefings", Json.arr(BriefingRepository.listForUser(userId)),
                 "aiUsage", Json.arr(AiUsageRepository.listForUser(userId)),

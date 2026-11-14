@@ -16,7 +16,7 @@ const NAV = [
   { key: 'training', href: '#/training', label: 'Training', icon: 'dumbbell' },
   { key: 'body', href: '#/body', label: 'Körperdaten', icon: 'heart' },
   { key: 'nutrition', href: '#/nutrition', label: 'Ernährung', icon: 'utensils' },
-  { key: 'coach', href: '#/coach', label: 'KI-Coach', icon: 'sparkles' },
+  { key: 'coach', href: '#/coach', label: 'KI-Coach', icon: 'message' },
 ];
 
 export async function logout() {

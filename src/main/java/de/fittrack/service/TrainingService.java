@@ -37,7 +37,12 @@ public final class TrainingService {
     }
 
     /** Eingaben für die Plan-Generierung (bereits geprüft). */
-    public record GenerateInput(String goal, String level, String startDate, String eventDate, Integer weeks, List<Integer> days) {
+    public record GenerateInput(String goal, String level, String startDate, String eventDate, Integer weeks, List<Integer> days,
+                                String environment) {
+        /** Ohne Angabe zum Trainingsort (kein Wetter). */
+        public GenerateInput(String goal, String level, String startDate, String eventDate, Integer weeks, List<Integer> days) {
+            this(goal, level, startDate, eventDate, weeks, days, null);
+        }
     }
 
     /** Zeitraum eines Plans: Start (Montag), Ende, Wochen, Wettkampftag (oder null). */
@@ -101,22 +106,40 @@ public final class TrainingService {
                                           boolean templateOnly) throws Exception {
         PlanRange range = resolvePlanRange(input.goal(), input.startDate(), input.eventDate(), input.weeks());
         if (!templateOnly) AiAccess.checkDailyLimit(userId);
-        Produced produced = produce(userId, input, range, onProgress, signal, templateOnly, List.of());
+        // Trainingsort und Erfahrungswerte zum Wetter: gehen in den Prompt und in den Plan
+        String environment = input.environment();
+        ArrayNode climate = null;
+        if (environment != null && !environment.equals("indoor")) {
+            WeatherService.Place place = PlanWeatherService.location(UserRepository.findById(userId));
+            if (place != null) {
+                onProgress.accept(progress("Wetter-Erfahrungswerte für " + place.name() + " laden …", 0.01));
+                climate = PlanWeatherService.climateWeeks(place, range.planStart(), range.weeks());
+            }
+        }
+        Produced produced = produce(userId, input, range, onProgress, signal, templateOnly, List.of(),
+                PlanWeatherService.promptLines(environment, climate));
 
-        onProgress.accept(progress("Plan wird gespeichert …", 0.98));
-        List<ObjectNode> sessions = toSessions(userId, produced.raw(), range, 0);
+        onProgress.accept(progress("Plan wird gespeichert …", 0.97));
+        List<ObjectNode> sessions = toSessions(userId, produced.raw(), range, 0, environment);
+        ObjectNode params = Json.obj("goal", input.goal(), "level", input.level(), "days", Json.arr(input.days()),
+                "startDate", input.startDate(), "weeks", range.weeks());
+        if (environment != null) params.put("environment", environment);
         ObjectNode data = Json.obj(
                 "title", produced.raw().get("title"),
                 "summary", produced.raw().get("summary"),
-                "params", Json.obj("goal", input.goal(), "level", input.level(), "days", Json.arr(input.days()),
-                        "startDate", input.startDate(), "weeks", range.weeks()),
+                "params", params,
                 "weeks", weekMeta(produced.raw(), 0),
                 "validation", produced.validation().get("checks"),
                 "provider", produced.provider().id(),
                 "providerLabel", produced.provider().label(),
                 "fallbackReason", produced.fallbackReason(),
                 "generatedAt", Dates.nowIso());
+        if (climate != null) data.set("weather", Json.obj("climate", climate, "climateHint", PlanWeatherService.climateHint(environment, climate)));
         long planId = PlanRepository.createPlan(userId, input.goal(), "ai", range.planStart(), range.endDate(), range.eventDate(), data, sessions);
+        if (environment != null && !environment.equals("indoor")) {
+            onProgress.accept(progress("Wetter der nächsten 16 Tage prüfen …", 0.99));
+            PlanWeatherService.refreshQuietly(userId, planId, Dates.todayIso());
+        }
         return PlanRepository.getPlan(userId, planId);
     }
 
@@ -132,7 +155,7 @@ public final class TrainingService {
      * @param context Stichpunkte zum bisherigen Verlauf (nur beim Neuplanen)
      */
     private static Produced produce(long userId, GenerateInput input, PlanRange range, Consumer<ObjectNode> onProgress, StreamSignal signal,
-                                    boolean templateOnly, List<String> context) throws Exception {
+                                    boolean templateOnly, List<String> context, List<String> environment) throws Exception {
         User user = UserRepository.findById(userId);
         PlanProvider.TrainingInput params = new PlanProvider.TrainingInput(input.goal(), input.level(), input.startDate(),
                 range.eventDate(), range.weeks(), input.days(), range.planStart());
@@ -145,6 +168,7 @@ public final class TrainingService {
         options.onProgress = onProgress;
         options.signal = signal;
         options.context = context;
+        options.environment = environment;
 
         if (provider.id().equals("claude")) {
             options.onUsage = (usage, model) -> AiAccess.recordUsage(userId, "training_plan", usage, model);
@@ -194,7 +218,7 @@ public final class TrainingService {
     }
 
     /** Einheiten mit Datum, Woche, Phase und Kalorienschätzung; weekOffset verschiebt die Wochennummern (Neuplanung). */
-    private static List<ObjectNode> toSessions(long userId, ObjectNode raw, PlanRange range, int weekOffset) {
+    private static List<ObjectNode> toSessions(long userId, ObjectNode raw, PlanRange range, int weekOffset, String environment) {
         UserContext ctx = UserContext.of(userId);
         List<ObjectNode> sessions = new ArrayList<>();
         for (JsonNode w : raw.get("weeks")) {
@@ -206,6 +230,8 @@ public final class TrainingService {
                 session.put("date", Dates.addDays(range.planStart(), (week - 1) * 7L + day));
                 session.put("week", week + weekOffset);
                 session.set("phase", w.get("phase"));
+                String place = PlanWeatherService.initialPlace(environment, Json.str(session, "sport"));
+                if (place != null) session.put("place", place);
                 String date = session.get("date").asText();
                 if (date.compareTo(range.planStart()) >= 0 && date.compareTo(range.endDate()) <= 0) {
                     sessions.add(sessionWithEstimate(session, ctx.weightKg()));
@@ -292,12 +318,15 @@ public final class TrainingService {
             level = easierLevel(level);
             context.add("Wegen der Ausfälle eine Stufe leichter geplant (" + Constants.LEVELS.get(level).asText() + ").");
         }
-        GenerateInput adjusted = new GenerateInput(input.goal(), level, range.planStart(), input.eventDate(), input.weeks(), input.days());
+        GenerateInput adjusted = new GenerateInput(input.goal(), level, range.planStart(), input.eventDate(), input.weeks(), input.days(),
+                input.environment());
         onProgress.accept(progress("Bisherigen Verlauf auswerten …", 0.01));
-        Produced produced = produce(userId, adjusted, range, onProgress, signal, false, context);
+        ArrayNode climate = plan.path("weather").get("climate") instanceof ArrayNode c ? c : null;
+        Produced produced = produce(userId, adjusted, range, onProgress, signal, false, context,
+                PlanWeatherService.promptLines(input.environment(), climate));
 
         onProgress.accept(progress("Plan wird angepasst …", 0.98));
-        List<ObjectNode> newSessions = toSessions(userId, produced.raw(), range, weekOffset);
+        List<ObjectNode> newSessions = toSessions(userId, produced.raw(), range, weekOffset, input.environment());
         ArrayNode weeks = Json.arr();
         for (JsonNode w : Json.arrOrEmpty(plan, "weeks")) if (w.get("week").asInt() <= weekOffset) weeks.add(w);
         weekMeta(produced.raw(), weekOffset).forEach(weeks::add);
@@ -320,6 +349,7 @@ public final class TrainingService {
             PlanRepository.addSessions(userId, planId, newSessions);
             PlanRepository.updatePlan(userId, planId, null, patch);
         });
+        if (input.environment() != null && !input.environment().equals("indoor")) PlanWeatherService.refreshQuietly(userId, planId, today);
         ObjectNode result = PlanRepository.getPlan(userId, planId);
         result.set("replan", replans.get(replans.size() - 1));
         return result;
@@ -344,7 +374,7 @@ public final class TrainingService {
         } else if (event.compareTo(today) < 0) {
             throw HttpError.badRequest("Der Wettkampf liegt in der Vergangenheit.");
         }
-        return new GenerateInput(Json.str(params, "goal"), Json.str(params, "level"), start, event, weeks, days);
+        return new GenerateInput(Json.str(params, "goal"), Json.str(params, "level"), start, event, weeks, days, Json.str(params, "environment"));
     }
 
     private static PlanRange resolveReplanRange(ObjectNode plan, GenerateInput input) {
@@ -357,6 +387,25 @@ public final class TrainingService {
             }
             throw e;
         }
+    }
+
+    /**
+     * Trainingsort eines Plans ändern: Alle offenen Lauf-, Rad- und Gehen-Einheiten ab heute bekommen den neuen Ort,
+     * Hinweise des Wetters fallen weg (die nächste Prüfung setzt sie neu). Erledigtes bleibt unverändert.
+     */
+    public static void changeEnvironment(long userId, ObjectNode plan, String environment) {
+        String today = Dates.todayIso();
+        Database.transaction(() -> {
+            for (JsonNode s : plan.get("sessions")) {
+                if (!"planned".equals(Json.str(s, "status")) || Json.str(s, "date").compareTo(today) < 0) continue;
+                String place = PlanWeatherService.initialPlace(environment, Json.str(s, "sport"));
+                if (place == null) continue;
+                ObjectNode patch = Json.obj("place", place, "placeAuto", false);
+                patch.putNull("weatherNote");
+                if (environment.equals("indoor")) patch.putNull("weather");
+                PlanRepository.updateSession(userId, s.get("id").asLong(), patch);
+            }
+        });
     }
 
     public static ObjectNode createManualPlan(long userId, String title, String description, String startDate, String endDate, String eventDate) {
@@ -418,6 +467,7 @@ public final class TrainingService {
         if (session.has("intensity")) workout.set("intensity", session.get("intensity"));
         workout.set("feeling", Json.node(coalesce(a.get("feeling"))));
         workout.set("notes", Json.node(coalesce(a.get("notes"))));
+        if (a.has("exercises")) workout.set("exercises", a.get("exercises"));
         WorkoutRepository.createWorkout(userId, workout);
     }
 
@@ -433,6 +483,9 @@ public final class TrainingService {
     private static ObjectNode setSessionStatusInTransaction(long userId, long sessionId, String status, ObjectNode actual) {
         ObjectNode session = PlanRepository.getSession(userId, sessionId);
         if (session == null) throw HttpError.notFound("Einheit nicht gefunden.");
+        if (actual != null && actual.has("exercises") && !"strength".equals(Json.str(session, "sport"))) {
+            throw HttpError.badRequest("Übungen mit Sätzen gibt es nur beim Krafttraining.");
+        }
         if (status.equals("done")) {
             if (WorkoutRepository.getWorkoutBySession(userId, sessionId) == null) createPlanWorkout(userId, session, actual);
         } else {

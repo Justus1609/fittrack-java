@@ -1,6 +1,7 @@
 package de.fittrack.web.servlet;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
 import de.fittrack.domain.Constants;
@@ -12,6 +13,8 @@ import de.fittrack.repository.PlanRepository;
 import de.fittrack.repository.UserRepository;
 import de.fittrack.repository.WorkoutRepository;
 import de.fittrack.service.AiAccess;
+import de.fittrack.service.PlanWeatherService;
+import de.fittrack.service.StrengthService;
 import de.fittrack.service.TrainingService;
 import de.fittrack.service.ai.AiProviders;
 import de.fittrack.service.ai.TrainingGenerator;
@@ -42,6 +45,15 @@ public class TrainingServlet extends ApiServlet {
         get("/training/plans", r -> Json.obj("plans", Json.arr(PlanRepository.listPlans(r.userId()))));
         post("/training/plans/generate", this::generate);
         post("/training/plans/:id/replan", this::replan);
+        // Wetter jetzt prüfen (sonst automatisch alle paar Stunden)
+        post("/training/plans/:id/weather", r -> {
+            long id = r.idParam("id");
+            PlanWeatherService.Result result = PlanWeatherService.refresh(r.userId(), id, Dates.todayIso());
+            if (result == null) throw HttpError.badRequest("Dieser Plan ist für drinnen angelegt; das Wetter spielt keine Rolle.");
+            ArrayNode changes = Json.arr();
+            for (PlanWeatherService.Change c : result.changes()) changes.add(Json.obj("sessionId", c.sessionId(), "type", c.type(), "text", c.text()));
+            return Json.obj("plan", PlanRepository.getPlan(r.userId(), id), "changes", changes);
+        });
         post("/training/plans", this::createPlan);
         get("/training/plans/:id", r -> {
             ObjectNode plan = PlanRepository.getPlan(r.userId(), r.idParam("id"));
@@ -75,6 +87,8 @@ public class TrainingServlet extends ApiServlet {
             return Json.obj("workouts", Json.arr(WorkoutRepository.listWorkouts(r.userId(), from, to)));
         });
         post("/training/workouts", this::createWorkout);
+        // Krafttraining: Fortschritt je Übung und „letztes Mal“ als Vorgabe
+        get("/training/strength", r -> StrengthService.overview(r.userId()));
         delete("/training/workouts/:id", r -> {
             if (!WorkoutRepository.deleteWorkout(r.userId(), r.idParam("id"))) throw HttpError.notFound("Training nicht gefunden.");
             return Json.obj("ok", true);
@@ -88,13 +102,15 @@ public class TrainingServlet extends ApiServlet {
         String startDate = Validate.date(body.get("startDate"), "Start").notBefore(Dates.addDays(Dates.todayIso(), -7)).get();
         String eventDate = Validate.isoDateOpt(body.get("eventDate"), "Wettkampftag");
         Integer weeks = Validate.integerOpt(body.get("weeks"), "Dauer", 4, 30);
+        String environment = Validate.oneOf(body.get("environment"), "Trainingsort", Constants.TRAINING_PLACES, true);
+        if (Json.truthy(body.get("location"))) PlanWeatherService.saveLocation(r.userId(), PlanWeatherService.parsePlace(body.get("location")));
         List<Integer> days = new ArrayList<>();
         for (JsonNode d : Validate.array(body.get("days"), "Trainingstage", 7, false)) days.add(Validate.integer(d, "Trainingstag", 0, 6));
         List<Integer> uniqueDays = new ArrayList<>(new LinkedHashSet<>(days));
         if (uniqueDays.size() < 3 || uniqueDays.size() > 6) {
             throw HttpError.badRequest("Bitte wähle 3 bis 6 Trainingstage (mindestens ein Ruhetag pro Woche).");
         }
-        TrainingService.GenerateInput input = new TrainingService.GenerateInput(goal, level, startDate, eventDate, weeks, uniqueDays);
+        TrainingService.GenerateInput input = new TrainingService.GenerateInput(goal, level, startDate, eventDate, weeks, uniqueDays, environment);
         TrainingService.resolvePlanRange(goal, startDate, eventDate, weeks); // Zeitraum-Fehler als normaler 400er, bevor der Stream startet
         AiAccess.checkDailyLimit(r.userId());
 
@@ -159,7 +175,16 @@ public class TrainingServlet extends ApiServlet {
         if (title != null && !title.isEmpty()) data.put("title", title);
         String summary = Validate.textOpt(body.get("summary"), "Beschreibung", 1000);
         if (summary != null) data.put("summary", summary);
+        String environment = Validate.oneOf(body.get("environment"), "Trainingsort", Constants.TRAINING_PLACES, true);
+        if (environment != null) {
+            ObjectNode plan = PlanRepository.getPlan(r.userId(), id);
+            if (plan == null) throw HttpError.notFound("Plan nicht gefunden.");
+            TrainingService.changeEnvironment(r.userId(), plan, environment);
+            ObjectNode params = plan.get("params") instanceof ObjectNode o ? o.deepCopy() : Json.obj();
+            data.set("params", params.put("environment", environment));
+        }
         if (!PlanRepository.updatePlan(r.userId(), id, status, data)) throw HttpError.notFound("Plan nicht gefunden.");
+        if (environment != null && !environment.equals("indoor")) PlanWeatherService.refreshQuietly(r.userId(), id, Dates.todayIso());
         return Json.obj("plan", PlanRepository.getPlan(r.userId(), id));
     }
 
@@ -196,6 +221,8 @@ public class TrainingServlet extends ApiServlet {
         if (intensity != null) s.put("intensity", intensity);
         String description = Validate.textOpt(body.get("description"), "Beschreibung", 1000);
         if (description != null) s.put("description", description);
+        String place = Validate.oneOf(body.get("place"), "Ort", List.of("indoor", "outdoor"), true);
+        if (place != null) s.put("place", place);
         return s;
     }
 
@@ -212,13 +239,26 @@ public class TrainingServlet extends ApiServlet {
                 actual.set("distanceKm", Json.node(Validate.numberOpt(a.get("distanceKm"), "Tatsächliche Distanz", 0, 400)));
                 actual.set("feeling", Json.node(Validate.num(a.get("feeling"), "Gefühl").between(1, 5).integer().optional().get()));
                 actual.set("notes", Json.node(Validate.textOpt(a.get("notes"), "Notiz", 500)));
+                ArrayNode exercises = StrengthService.parseExercises(a.get("exercises"));
+                if (!exercises.isEmpty()) actual.set("exercises", exercises);
             }
             session = TrainingService.setSessionStatus(r.userId(), id, status, actual);
         }
         ObjectNode patch = parseSession(body, true);
+        ObjectNode before = patch.has("date") || patch.has("place") ? PlanRepository.getSession(r.userId(), id) : null;
+        if (before != null && (changed(patch, before, "date") || changed(patch, before, "place"))) {
+            // Von Hand verschoben oder Ort gewählt: das Wetter ändert diese Einheit nicht mehr automatisch
+            patch.put("weatherLocked", true);
+            patch.put("placeAuto", false);
+            patch.putNull("weatherNote");
+        }
         if (!patch.isEmpty()) session = TrainingService.updateSessionDetails(r.userId(), id, patch);
         if (session == null) throw HttpError.badRequest("Keine Änderung angegeben.");
         return Json.obj("session", session);
+    }
+
+    private static boolean changed(ObjectNode patch, ObjectNode before, String field) {
+        return patch.has(field) && !patch.get(field).asText().equals(Json.str(before, field) == null ? "" : Json.str(before, field));
     }
 
     private JsonNode createWorkout(ApiRequest r) {
@@ -238,6 +278,11 @@ public class TrainingServlet extends ApiServlet {
                 "kcal", Validate.integerOpt(body.get("kcal"), "Kalorien", 0, 10000),
                 "notes", Validate.textOpt(body.get("notes"), "Notiz", 500));
         if (workout.get("title").isNull()) workout.put("title", Constants.SPORTS.get(sport).asText());
+        ArrayNode exercises = StrengthService.parseExercises(body.get("exercises"));
+        if (!exercises.isEmpty()) {
+            if (!sport.equals("strength")) throw HttpError.badRequest("Übungen mit Sätzen gibt es nur beim Krafttraining.");
+            workout.set("exercises", exercises);
+        }
         Long id = WorkoutRepository.createWorkout(r.userId(), workout);
         r.status(201);
         return Json.obj("id", id);

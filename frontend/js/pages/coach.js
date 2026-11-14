@@ -86,7 +86,7 @@ export async function coachPage() {
     })}
     <section class="card coach">
       <div class="coach-head">
-        <span class="badge ${ai.mode === 'claude' ? 'badge-ai' : ''}">${icon(ai.mode === 'claude' ? 'sparkles' : 'layers', 'icon icon-sm')}
+        <span class="badge">
           ${ai.mode === 'claude' ? `${ai.modelLabel} · Effort ${ai.effort}` : 'Demo-Modus (ohne KI, kein API-Key)'}</span>
         <div data-tokens>${ai.mode === 'claude' ? tokenInfo(ai.tokens) : ''}</div>
       </div>
@@ -106,7 +106,7 @@ export async function coachPage() {
 
   /** Bestätigungskarte für einen Vorschlag des Coaches (F11). Ausgeführt wird erst nach dem Klick. */
   const proposalCard = (p, msgIndex, i) => html`<div class="proposal ${p.state ? `proposal-${p.state}` : ''}">
-    <div class="row" style="gap:8px">${icon(p.state === 'done' ? 'check-circle' : 'sparkles', 'icon icon-sm')}<strong>${p.title}</strong></div>
+    <div class="row" style="gap:8px">${icon(p.state === 'done' ? 'check-circle' : 'arrow-right', 'icon icon-sm')}<strong>${p.title}</strong></div>
     ${p.reason ? html`<p class="small muted">${p.reason}</p>` : ''}
     ${p.state === 'done' ? html`<span class="small text-good">Erledigt</span>`
       : p.state === 'dismissed' ? html`<span class="small muted">Verworfen</span>`
@@ -117,7 +117,7 @@ export async function coachPage() {
   function renderLog(pending) {
     if (!conversation.length) {
       render(log, html`<div class="coach-empty">
-        ${icon('sparkles', 'icon icon-lg')}
+        ${icon('message', 'icon icon-lg')}
         <p class="muted">Zum Beispiel:</p>
         <div class="coach-suggestions">${SUGGESTIONS.map((q) => html`<button type="button" class="btn btn-sm" data-suggest="${q}">${q}</button>`)}</div>
       </div>`);

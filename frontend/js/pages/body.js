@@ -173,7 +173,7 @@ export async function bodyPage({ query: q }) {
 
     if (m.series.length) {
       const t = tokens();
-      const series = [{ label: def.label, data: m.series.map((p) => p.value), color: t.series(1), fill: true }];
+      const series = [{ label: def.label, data: m.series.map((p) => p.value), color: t.color('--chart-brand'), fill: true }];
       // Gewicht: Trendlinie der letzten 28 Tage und Zielgewicht als gestrichelte Linien (F8)
       if (forecast?.available) {
         const trend = new Map(forecast.points.map((p) => [p.date, p.trend]));
@@ -288,7 +288,7 @@ export async function bodyPage({ query: q }) {
         </section>
 
         <section class="card span-2">
-          <div class="card-header"><div><h2>Zusammenhänge in deinen Daten</h2><div class="sub">Automatisch gefunden in den letzten ${insights.days} Tagen – nur mit genug Datenpunkten</div></div>${icon('sparkles')}</div>
+          <div class="card-header"><div><h2>Zusammenhänge in deinen Daten</h2><div class="sub">Automatisch gefunden in den letzten ${insights.days} Tagen – nur mit genug Datenpunkten</div></div>${icon('trending-up')}</div>
           ${insights.insights.length ? html`<div class="insights">${insights.insights.map((i) => html`
             <article class="insight status-${insightLevel[i.level] ?? 'neutral'}">
               <div class="row" style="gap:8px">${icon(i.icon in { moon: 1, pulse: 1, heart: 1, utensils: 1, calendar: 1, activity: 1 } ? i.icon : 'info', 'icon icon-sm')}<strong>${i.title}</strong></div>
@@ -335,7 +335,7 @@ export async function bodyPage({ query: q }) {
     }
     lineChart($('#energy-chart', content), {
       labels: energy.history.map((h) => dayMonth(h.date)),
-      series: [{ label: 'Energielevel', data: energy.history.map((h) => h.value), color: tokens().series(1) }],
+      series: [{ label: 'Energielevel', data: energy.history.map((h) => h.value), color: tokens().color('--chart-brand') }],
       suggestedMin: 0,
       suggestedMax: 100,
     });
