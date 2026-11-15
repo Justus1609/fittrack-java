@@ -123,10 +123,12 @@ export async function coachPage() {
       </div>`);
       return;
     }
+    // Nur die gerade gesendete Frage und die Antwortblase erscheinen mit Bewegung, nicht der ganze Verlauf
+    const fresh = pending ? conversation.length - 1 : -1;
     render(log, html`${conversation.map((m, mi) => html`
-      <div class="msg msg-${m.role}">${m.role === 'assistant' ? renderMarkdown(m.content) : html`<p>${m.content}</p>`}
+      <div class="msg msg-${m.role}${mi === fresh ? ' msg-enter' : ''}">${m.role === 'assistant' ? renderMarkdown(m.content) : html`<p>${m.content}</p>`}
         ${m.proposals?.length ? html`<div class="proposals">${m.proposals.map((p, i) => proposalCard(p, mi, i))}</div>` : ''}</div>`)}
-      ${pending ? html`<div class="msg msg-assistant" data-pending>
+      ${pending ? html`<div class="msg msg-assistant msg-enter" data-pending>
         <div data-answer></div>
         <div class="msg-status" data-status><span class="spinner" aria-hidden="true"></span><span>Denkt nach …</span></div>
       </div>` : ''}`);

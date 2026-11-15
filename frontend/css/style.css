@@ -72,8 +72,19 @@
   --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   /* Zahlen (Zeiten, Distanzen, kcal) in Monospace-Ziffern wie auf einer Stoppuhr */
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
-  /* Eine Kurve für alle Übergänge */
+  /* Kurve für Farb- und Randübergänge */
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  /* Bewegung als Feder (Apple, „Designing Fluid Interfaces“): Dämpfung 1 = setzt ohne Überschwingen auf,
+     Ansprechzeit (response) = wie schnell. Die Kurven unten in „Bewegung“ sind aus einer echten
+     Federsimulation abgetastet; die Dauer ist die Einschwingzeit der Feder, keine frei gewählte Zahl.
+     Ohne linear()-Unterstützung gilt --ease. */
+  --spring: var(--ease);          /* Dämpfung 1,0 · Ansprechzeit 0,35 s – Standard für alles, was sich bewegt */
+  --spring-dur: 480ms;
+  --spring-snappy: var(--ease);   /* Dämpfung 1,0 · Ansprechzeit 0,25 s – Ausblenden, kleine Elemente */
+  --spring-snappy-dur: 350ms;
+  /* Wege für Ein- und Ausblenden (bei „Bewegung reduzieren“ 0: dann nur Überblenden) */
+  --rise: 8px;
+  --pop-from: 0.96;
   --sidebar-w: 236px;
 }
 
@@ -273,10 +284,14 @@ table { border-collapse: collapse; width: 100%; }
 .nav a:hover { background: var(--surface-2); color: var(--text-primary); }
 /* Aktiver Punkt: ruhige Fläche und ein grüner Bahnstrich wie bei den Trainingszeilen */
 .nav a[aria-current="page"] { background: var(--surface-2); color: var(--text-primary); }
-.nav a[aria-current="page"]::before {
+.nav a::before {
   content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px;
   border-radius: 2px; background: var(--chart-brand);
+  /* Der Strich wächst aus der Mitte des neuen Punkts, der alte zieht sich zurück */
+  scale: 1 0; opacity: 0;
+  transition: scale var(--spring-dur) var(--spring), opacity 150ms var(--ease);
 }
+.nav a[aria-current="page"]::before { scale: 1 1; opacity: 1; }
 
 .sidebar-footer { margin-top: auto; display: flex; flex-direction: column; gap: 2px; }
 .sidebar-user {
@@ -384,10 +399,8 @@ table { border-collapse: collapse; width: 100%; }
   cursor: pointer;
   text-decoration: none;
   white-space: nowrap;
-  transition: background-color 150ms var(--ease), border-color 150ms var(--ease), opacity 150ms var(--ease), transform 120ms var(--ease);
 }
 .btn:hover { background: var(--surface-2); }
-.btn:active:not(:disabled) { transform: scale(0.98); }
 .btn:disabled, .btn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
 .btn-primary { background: var(--brand); border-color: var(--brand-edge); color: var(--on-brand); font-weight: 600; }
 .btn-primary:hover { background: var(--brand-hover); }
@@ -555,7 +568,7 @@ table { border-collapse: collapse; width: 100%; }
 
 /* Meter: Spur in hellerer Stufe derselben Farbe */
 .meter { height: 8px; border-radius: 999px; background: var(--meter-track); overflow: hidden; }
-.meter > span { display: block; height: 100%; border-radius: 999px; background: var(--accent); transition: width 0.4s ease; }
+.meter > span { display: block; height: 100%; border-radius: 999px; background: var(--accent); transition: width var(--spring-dur) var(--spring); }
 .meter.thin { height: 6px; }
 .meter.status-warning > span { background: var(--status-warning); }
 .meter.status-critical > span { background: var(--status-critical); }
@@ -573,7 +586,7 @@ table { border-collapse: collapse; width: 100%; }
   border: 2px solid var(--border-strong);
   padding: 3px;
 }
-.battery-fill { height: 100%; border-radius: 5px; background: var(--brand); box-shadow: inset 0 0 0 1px var(--brand-edge); transition: width 0.5s ease; }
+.battery-fill { height: 100%; border-radius: 5px; background: var(--brand); box-shadow: inset 0 0 0 1px var(--brand-edge); transition: width var(--spring-dur) var(--spring); }
 .battery.status-warning .battery-fill { background: var(--status-warning); }
 .battery.status-critical .battery-fill { background: var(--status-critical); width: 100% !important; opacity: 0.85; }
 .battery-cap { width: 5px; height: 14px; border-radius: 0 3px 3px 0; background: var(--border-strong); }
@@ -650,6 +663,7 @@ dialog.modal {
 }
 dialog.modal.wide { width: min(760px, calc(100vw - 32px)); }
 dialog.modal::backdrop { background: rgba(0, 0, 0, 0.4); }
+.modal-grabber { display: none; }
 .modal-inner { display: flex; flex-direction: column; max-height: calc(100vh - 50px); }
 .modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 20px 24px 0; }
 .modal-head p { color: var(--text-secondary); font-size: 13px; margin-top: 4px; }
@@ -667,12 +681,10 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.4); }
   color: var(--ink-contrast);
   font-size: 14px;
   box-shadow: var(--shadow-pop);
-  animation: toast-in 220ms var(--ease);
 }
 .toast .icon { width: 16px; height: 16px; }
 .toast-error .icon { color: #ff8a80; }
 .toast-success .icon { color: #5ad15a; }
-@keyframes toast-in { from { transform: translateY(8px); opacity: 0; } }
 
 /* Ladezustand: vorherige Darstellung bleibt, nur gedimmt */
 .is-loading { opacity: 0.55; pointer-events: none; transition: opacity 200ms var(--ease); }
@@ -1091,9 +1103,6 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.4); }
   .breakdown-row { grid-template-columns: 100px 1fr 44px; }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
-}
 
 @media (forced-colors: active) {
   .meter > span, .battery-fill, .pip, .sport-dot, .seg { forced-color-adjust: none; }
@@ -1556,3 +1565,195 @@ summary .explain-btn { vertical-align: middle; }
 .select-sm { min-height: 32px; padding: 4px 10px; font-size: 13px; width: auto; }
 .with-icon { display: inline-flex; align-items: center; gap: 5px; }
 .segmented label:has(.icon) { display: inline-flex; align-items: center; gap: 6px; }
+
+/* =====================================================================
+   Bewegung – nach Apples „Designing Fluid Interfaces“ (WWDC 2018)
+   Grundsätze: Rückmeldung sofort beim Drücken · Federn statt fester Dauer ·
+   Ein- und Ausgang auf demselben Weg · Dinge kommen von dort, wo man getippt hat ·
+   Bewegung reduzieren = überblenden statt bewegen. Gesten (Bottom-Sheet, FLIP) in js/lib/motion.js.
+   ===================================================================== */
+
+/* Federkurven aus der Simulation (gleiche Werte in motion.js) */
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --spring: linear(0, 0.041, 0.134, 0.243, 0.354, 0.459, 0.556, 0.638, 0.707, 0.767, 0.814, 0.853, 0.884, 0.909, 0.929, 0.944, 0.957, 0.967, 0.974, 0.98, 0.985, 0.988, 0.991, 0.993, 0.995, 0.996, 0.997, 0.998, 1);
+    --spring-snappy: linear(0, 0.058, 0.174, 0.312, 0.44, 0.554, 0.651, 0.73, 0.793, 0.843, 0.882, 0.912, 0.934, 0.951, 0.964, 0.973, 0.98, 0.986, 0.989, 0.992, 0.994, 0.996, 0.997, 0.998, 1);
+  }
+}
+
+/* Drücken: sofort beim Herunterdrücken (100 ms), beim Loslassen federt es zurück */
+.btn, .nav a, .sidebar-user, .card-link, .widget, .metric-tile, .choice-card, .goal-card,
+.segmented button, .segmented label, .tabs a, .tabs button, .fridge-chip, .swatch, .avatar-thumb,
+.widget-tools button, .streaks-pill {
+  transition:
+    background-color 150ms var(--ease), border-color 150ms var(--ease), color 150ms var(--ease),
+    box-shadow 150ms var(--ease), opacity 150ms var(--ease),
+    scale var(--spring-dur) var(--spring);
+}
+.btn:active:not(:disabled), .nav a:active, .sidebar-user:active, .segmented button:active, .segmented label:active,
+.tabs a:active, .tabs button:active, .fridge-chip:active, .swatch:active, .avatar-thumb:active,
+.widget-tools button:active, .streaks-pill:active, .choice-card:active, .goal-card:active, .metric-tile:active {
+  scale: 0.97;
+  transition-duration: 100ms;
+  transition-timing-function: ease-out;
+}
+/* Große Flächen geben weniger nach, sonst wirkt es wackelig */
+.card-link:active, .widget:active:not(.editing *, :has(button:active, a:active)) {
+  scale: 0.985;
+  transition-duration: 100ms;
+  transition-timing-function: ease-out;
+}
+
+/* Seitenwechsel: kurzes, ruhiges Einblenden ohne Überschwinger (blockiert keine Eingabe) */
+.page { animation: page-in var(--spring-dur) var(--spring); }
+@keyframes page-in { from { opacity: 0; translate: 0 var(--rise); } }
+.theme-switching .page { animation: none; }
+
+/* Hell/Dunkel: weich überblenden statt Helligkeitssprung (theme.js, View Transitions) */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 280ms; animation-timing-function: ease; }
+
+/* Dialog: wächst aus dem Button, der ihn geöffnet hat (transform-origin setzt feedback.js),
+   und schrumpft beim Schließen dorthin zurück */
+dialog.modal {
+  --from-opacity: 0;
+  --from-scale: var(--pop-from);
+  --from-translate: 0 calc(var(--rise) / 2);
+  transition:
+    opacity 200ms ease-out,
+    scale var(--spring-dur) var(--spring),
+    translate var(--spring-dur) var(--spring);
+}
+dialog.modal::backdrop { transition: background-color 250ms ease-out; }
+@starting-style {
+  dialog.modal[open] { opacity: var(--from-opacity); scale: var(--from-scale); translate: var(--from-translate); }
+  dialog.modal[open]::backdrop { background-color: transparent; }
+}
+/* Ausblenden: braucht „overlay“, sonst verlässt der Dialog die oberste Ebene sofort (dann eben ohne Bewegung) */
+@supports (overlay: auto) {
+  dialog.modal {
+    transition:
+      opacity 200ms ease-out,
+      scale var(--spring-dur) var(--spring),
+      translate var(--spring-dur) var(--spring),
+      overlay var(--spring-snappy-dur) allow-discrete,
+      display var(--spring-snappy-dur) allow-discrete;
+  }
+  dialog.modal:not([open]) {
+    opacity: var(--from-opacity); scale: var(--from-scale); translate: var(--from-translate);
+    transition:
+      opacity 160ms ease-in,
+      scale var(--spring-snappy-dur) var(--spring-snappy),
+      translate var(--spring-snappy-dur) var(--spring-snappy),
+      overlay var(--spring-snappy-dur) allow-discrete,
+      display var(--spring-snappy-dur) allow-discrete;
+  }
+  dialog.modal::backdrop {
+    transition: background-color 250ms ease-out, overlay var(--spring-snappy-dur) allow-discrete, display var(--spring-snappy-dur) allow-discrete;
+  }
+  dialog.modal:not([open])::backdrop { background-color: transparent; }
+}
+
+/* Handy: Dialog als Bottom-Sheet – kommt von unten, geht nach unten, lässt sich am Griff wegziehen */
+@media (max-width: 600px) {
+  dialog.modal, dialog.modal.wide {
+    --from-opacity: 1;
+    --from-scale: 1;
+    --from-translate: 0 100%;
+    width: 100%; max-width: 100%;
+    margin: auto 0 0;
+    max-height: calc(100dvh - 24px);
+    border-radius: 20px 20px 0 0;
+    border-bottom: 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .modal-inner { max-height: calc(100dvh - 26px); }
+  .modal-grabber {
+    display: block; flex: none;
+    width: 100%; height: 22px; margin-bottom: -14px;
+    cursor: grab; touch-action: none;
+  }
+  .modal-grabber::before {
+    content: ""; display: block; width: 36px; height: 5px; margin: 8px auto 0;
+    border-radius: 3px; background: var(--border-strong);
+  }
+  .modal-head { touch-action: none; }
+  dialog.modal.is-dragging { cursor: grabbing; user-select: none; }
+}
+
+/* Toasts: kommen von unten herein und gehen denselben Weg zurück */
+.toast {
+  transition: opacity 200ms ease-out, translate var(--spring-dur) var(--spring), scale var(--spring-dur) var(--spring);
+}
+@starting-style { .toast { opacity: 0; translate: 0 calc(var(--rise) * 1.5); scale: 0.98; } }
+.toast.is-leaving {
+  opacity: 0; translate: 0 var(--rise);
+  transition: opacity 180ms ease-in, translate var(--spring-snappy-dur) var(--spring-snappy);
+}
+@media (max-width: 900px) {
+  /* Über der Navigation unten, nicht dahinter */
+  .toasts { left: 16px; right: 16px; bottom: calc(76px + env(safe-area-inset-bottom)); align-items: center; }
+}
+
+/* Rundgang: gleitet von Menüpunkt zu Menüpunkt, statt zu springen; Inhalt blendet über */
+.tour {
+  transform-origin: left center;
+  transition: top var(--spring-dur) var(--spring), left var(--spring-dur) var(--spring),
+    opacity 200ms ease-out, scale var(--spring-dur) var(--spring);
+}
+@starting-style { .tour { opacity: 0; scale: var(--pop-from); } }
+@media (max-width: 899px) { .tour { transform-origin: bottom center; } }
+.tour-card > * { animation: fade-in 220ms ease-out; }
+@keyframes fade-in { from { opacity: 0; } }
+
+/* KI-Coach: Frage steigt aus dem Eingabefeld auf, die Antwortblase folgt kurz danach */
+.msg-enter { animation: msg-in var(--spring-dur) var(--spring) backwards; }
+.msg-user.msg-enter { transform-origin: bottom right; }
+.msg-assistant.msg-enter { transform-origin: bottom left; animation-delay: 90ms; }
+@keyframes msg-in { from { opacity: 0; scale: var(--pop-from); translate: 0 var(--rise); } }
+
+/* Ausklappbereiche (<details>) öffnen sich, statt aufzuspringen */
+@supports selector(::details-content) {
+  details { interpolate-size: allow-keywords; }
+  details::details-content {
+    block-size: 0; overflow: clip;
+    transition: block-size var(--spring-dur) var(--spring), content-visibility var(--spring-dur) allow-discrete;
+  }
+  details[open]::details-content { block-size: auto; }
+}
+
+/* Material: Navigation auf dem Handy ist eine durchscheinende Schicht, der Inhalt läuft darunter */
+@media (max-width: 900px) {
+  .sidebar {
+    background: color-mix(in srgb, var(--surface-1) 74%, transparent);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    backdrop-filter: blur(20px) saturate(180%);
+  }
+}
+@media (max-width: 900px) and (prefers-reduced-transparency: reduce), (max-width: 900px) and (prefers-contrast: more) {
+  .sidebar { background: var(--surface-1); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+@media (prefers-contrast: more) {
+  dialog.modal { border-color: var(--border-strong); }
+}
+
+/* Bewegung reduzieren: nichts gleitet oder wächst, Dinge blenden nur kurz über.
+   Rückmeldung bleibt (Farben, Spinner als Statusanzeige), dekorative Dauerschleifen stehen still. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --rise: 0px;
+    --pop-from: 1;
+    --spring: ease; --spring-dur: 160ms;
+    --spring-snappy: ease; --spring-snappy-dur: 160ms;
+  }
+  @media (max-width: 600px) {
+    dialog.modal, dialog.modal.wide { --from-opacity: 0; --from-translate: 0 0; }
+  }
+  .btn:active:not(:disabled), .nav a:active, .sidebar-user:active, .segmented button:active, .segmented label:active,
+  .tabs a:active, .tabs button:active, .fridge-chip:active, .swatch:active, .avatar-thumb:active,
+  .widget-tools button:active, .streaks-pill:active, .choice-card:active, .goal-card:active, .metric-tile:active,
+  .card-link:active, .widget:active { scale: none; }
+  .nav a::before { scale: 1 1; }
+  .race-lane, .race-swim .race-lane::before, .race-shark, .mini-runner .ground, .textarea-mic [data-mic].recording { animation: none; }
+  .race-shark-wrap { transition: opacity 0.6s; }
+  .meter > span, .battery-fill { transition: none; }
+}

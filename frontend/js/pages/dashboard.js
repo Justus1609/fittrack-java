@@ -19,6 +19,7 @@ import { avatarView } from '../ui/avatar.js';
 import { paintStreaks } from '../ui/rewards.js';
 import { todayISO } from '../../shared/dates.js';
 import { addDrink } from './drinks.js';
+import { flip } from '../lib/motion.js';
 import { DEFAULT_DASHBOARD, WIDGETS } from '../../shared/constants.js';
 
 const SIZE_LABEL = { s: 'S', m: 'M', l: 'L' };
@@ -122,11 +123,14 @@ export async function dashboardPage() {
     }
   }
 
+  // Änderungen am Layout: Widgets gleiten von ihrer alten an die neue Stelle, statt zu springen
+  const relayout = () => flip(grid, '.widget', (el) => el.dataset.id, renderGrid);
+
   function moveWidget(from, to) {
     if (to < 0 || to >= layout.length || from === to) return;
     const [item] = layout.splice(from, 1);
     layout.splice(to, 0, item);
-    renderGrid();
+    relayout();
     $(`.widget[data-index="${to}"]`, grid)?.focus();
   }
 
@@ -144,12 +148,12 @@ export async function dashboardPage() {
       const id = add.dataset.add;
       layout.push({ id, size: WIDGETS[id].sizes.includes('m') ? 'm' : WIDGETS[id].sizes[0] });
       renderEditBar();
-      renderGrid();
+      relayout();
     }
     if (e.target.closest('[data-reset]')) {
       layout = structuredClone(DEFAULT_DASHBOARD);
       renderEditBar();
-      renderGrid();
+      relayout();
     }
   });
 
@@ -162,8 +166,8 @@ export async function dashboardPage() {
       const move = e.target.closest('[data-move]');
       const resize = e.target.closest('[data-resize]');
       if (move) moveWidget(index, index + Number(move.dataset.move));
-      if (resize) { layout[index].size = resize.dataset.resize; renderGrid(); }
-      if (e.target.closest('[data-remove]')) { layout.splice(index, 1); renderEditBar(); renderGrid(); }
+      if (resize) { layout[index].size = resize.dataset.resize; relayout(); }
+      if (e.target.closest('[data-remove]')) { layout.splice(index, 1); renderEditBar(); relayout(); }
       return;
     }
 

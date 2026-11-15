@@ -53,9 +53,9 @@ onUnauthorized(() => {
 
 async function main() {
   initTheme();
-  window.addEventListener('themechange', () => {
+  window.addEventListener('themechange', (e) => {
     if (state.user) resetShell();
-    resolve();
+    e.detail.waitUntil(resolve());
   });
   try {
     state.user = (await get('/auth/me')).user;
