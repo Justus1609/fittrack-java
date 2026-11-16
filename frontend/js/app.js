@@ -26,6 +26,8 @@ route('/training', trainingPage);
 route('/training/new', async (ctx) => (await import('./pages/training-generator.js')).generatorPage(ctx));
 route('/training/plan/:id', planPage);
 route('/body', bodyPage);
+route('/connect', async (ctx) => (await import('./pages/connect.js')).connectPage(ctx));
+route('/insights', async (ctx) => (await import('./pages/insights.js')).insightsPage(ctx));
 route('/nutrition', nutritionPage);
 route('/profile', profilePage);
 route('/coach', coachPage);

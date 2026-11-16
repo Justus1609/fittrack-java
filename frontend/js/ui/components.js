@@ -60,6 +60,7 @@ export function sportLabel(sport) {
 
 export function sessionMeta(s) {
   return [
+    s.time ? `${s.time} Uhr` : null,
     duration(s.durationMin),
     s.distanceKm ? `${num(s.distanceKm, 1)} km` : null,
     INTENSITIES[s.intensity]?.label,

@@ -49,6 +49,8 @@ public final class AppConfig {
     public final Food food;
     public final Telegram telegram;
     public final Weather weather;
+    /** Kalender-Import: auch Adressen im lokalen Netz erlauben (nur für Tests und eigene Kalenderserver). */
+    public final boolean calendarAllowPrivate;
     /** Log-Level für de.fittrack (LOG_LEVEL: SEVERE, WARNING, INFO, FINE, …; Standard INFO). */
     public final java.util.logging.Level logLevel;
     /** Hinweise zu ungültigen Einstellungen (beim Start geloggt und im Admin-Bereich angezeigt). */
@@ -64,16 +66,19 @@ public final class AppConfig {
         public final boolean configured;
         public final String model;
         public final String effort;
+        /** Günstiges, schnelles Modell für Essen aus Telegram (Text und Foto). */
+        public final String foodModel;
         public final long monthlyTokenLimit;
         public final long globalMonthlyTokenLimit;
         /** Nur für Tests: andere Adresse der API (nachgebauter Server). */
         public final String baseUrl;
 
-        Ai(String apiKey, String model, String effort, long monthly, long global, String baseUrl) {
+        Ai(String apiKey, String model, String effort, String foodModel, long monthly, long global, String baseUrl) {
             this.apiKey = apiKey;
             this.configured = apiKey != null;
             this.model = model;
             this.effort = effort;
+            this.foodModel = foodModel;
             this.monthlyTokenLimit = monthly;
             this.globalMonthlyTokenLimit = global;
             this.baseUrl = baseUrl;
@@ -199,10 +204,16 @@ public final class AppConfig {
             warn.add("AI_EFFORT=" + effort + " ist ungültig (erlaubt: " + String.join(", ", EFFORTS) + "). Es gilt medium.");
             effort = "medium";
         }
+        String foodModel = s.getOr("AI_FOOD_MODEL", "claude-haiku-5-5");
+        if (!foodModel.matches("claude-[a-z0-9.-]+")) {
+            warn.add("AI_FOOD_MODEL=" + foodModel + " ist kein gültiger Modellname. Es gilt claude-haiku-5-5.");
+            foodModel = "claude-haiku-5-5";
+        }
         this.ai = new Ai(
                 s.get("ANTHROPIC_API_KEY"),
                 model,
                 effort,
+                foodModel,
                 s.positive("AI_MONTHLY_TOKEN_LIMIT", 300_000, warn),
                 s.positive("AI_GLOBAL_MONTHLY_TOKEN_LIMIT", 3_000_000, warn),
                 s.get("ANTHROPIC_BASE_URL"));
@@ -229,6 +240,7 @@ public final class AppConfig {
         }
         this.telegram = new Telegram(botToken, s.get("TELEGRAM_BASE_URL"), interval);
         this.weather = new Weather(s.bool("WEATHER_ENABLED", true, warn), s.get("WEATHER_BASE_URL"));
+        this.calendarAllowPrivate = s.bool("CALENDAR_ALLOW_PRIVATE", false, warn);
 
         java.util.logging.Level level = java.util.logging.Level.INFO;
         String logLevel = s.get("LOG_LEVEL");
@@ -312,6 +324,8 @@ public final class AppConfig {
                 "# ANTHROPIC_API_KEY=sk-ant-...",
                 "# AI_MODEL=claude-sonnet-5",
                 "# AI_EFFORT=medium",
+                "# Modell für Essen per Telegram (Foto oder Text ins Tagebuch): schnell und günstig",
+                "# AI_FOOD_MODEL=claude-haiku-5-5",
                 "# Tokenlimit pro Nutzer und Monat (Admins können es pro Nutzer ändern)",
                 "# AI_MONTHLY_TOKEN_LIMIT=300000",
                 "# Gesamtlimit aller Nutzer pro Monat (schützt das API-Guthaben)",

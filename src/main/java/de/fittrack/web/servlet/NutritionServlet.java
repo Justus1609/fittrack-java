@@ -19,6 +19,7 @@ import de.fittrack.repository.NutritionRepository;
 import de.fittrack.repository.UserRepository;
 import de.fittrack.service.AiAccess;
 import de.fittrack.service.DrinkService;
+import de.fittrack.service.FavoriteService;
 import de.fittrack.service.FoodPhotoService;
 import de.fittrack.service.FridgeService;
 import de.fittrack.service.MealPlanService;
@@ -96,6 +97,26 @@ public class NutritionServlet extends ApiServlet {
             FoodPhotoService.Photo photo = FoodPhotoService.decode(body.get("image"));
             String note = Validate.textOpt(body.get("note"), "Hinweis", FoodPhotoService.MAX_NOTE);
             return FoodPhotoService.recognize(user, photo, note);
+        });
+
+        // ---------------------------------------------------------- Favoriten (Lebensmittel und Mahlzeiten)
+        get("/nutrition/favorites", r -> FavoriteService.list(r.userId()));
+        post("/nutrition/favorites/foods", r -> {
+            r.status(201);
+            return Json.obj("favorite", FavoriteService.addFood(r.userId(), r.bodyObject()));
+        });
+        post("/nutrition/favorites/meals", r -> {
+            r.status(201);
+            return Json.obj("favorite", FavoriteService.addMeal(r.userId(), r.bodyObject()));
+        });
+        patch("/nutrition/favorites/:id", r -> Json.obj("favorite", FavoriteService.update(r.userId(), r.idParam("id"), r.bodyObject())));
+        delete("/nutrition/favorites/:id", r -> {
+            FavoriteService.delete(r.userId(), r.idParam("id"));
+            return Json.obj("ok", true);
+        });
+        post("/nutrition/favorites/:id/log", r -> {
+            r.status(201);
+            return FavoriteService.log(r.userId(), r.idParam("id"), r.bodyObject());
         });
 
         // ---------------------------------------------------------- Trinken und Koffein
@@ -312,6 +333,7 @@ public class NutritionServlet extends ApiServlet {
         int mealsPerDay = (int) mealsNumber;
         List<String> exclude = new ArrayList<>();
         for (JsonNode a : Validate.array(body.get("exclude"), "Ausschlüsse", 10, true)) exclude.add(Validate.oneOf(a, "Ausschluss", Constants.ALLERGENS));
+        Boolean favorites = Validate.bool(body.get("favorites"), "Favoriten", true);
         AiAccess.checkDailyLimit(r.userId());
 
         try (NdjsonStream stream = NdjsonStream.open(r)) {
@@ -320,7 +342,7 @@ public class NutritionServlet extends ApiServlet {
                     ObjectNode event = Json.obj("type", "progress");
                     event.setAll(p);
                     stream.send(event);
-                }, stream.signal());
+                }, stream.signal(), false, favorites == null || favorites);
                 stream.send(Json.obj("type", "result", "plan", plan));
             } catch (Exception e) {
                 stream.fail(e);

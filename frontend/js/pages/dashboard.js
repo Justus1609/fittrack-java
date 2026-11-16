@@ -63,7 +63,7 @@ export async function dashboardPage() {
           <div class="widget-tools" role="toolbar" aria-label="${meta.title} anpassen">
             <button type="button" data-move="-1" aria-label="Nach vorne">${icon('chevron-left', 'icon icon-sm')}</button>
             <button type="button" data-move="1" aria-label="Nach hinten">${icon('chevron-right', 'icon icon-sm')}</button>
-            ${meta.sizes.map((s) => html`<button type="button" data-resize="${s}" aria-pressed="${s === item.size}" aria-label="Größe ${SIZE_NAME[s]}">${SIZE_LABEL[s]}</button>`)}
+            ${meta.sizes.map((s) => html`<button type="button" data-resize="${s}" aria-pressed="${String(s === item.size)}" aria-label="Größe ${SIZE_NAME[s]}">${SIZE_LABEL[s]}</button>`)}
             <button type="button" data-remove aria-label="Ausblenden">${icon('x', 'icon icon-sm')}</button>
           </div>
           <div class="widget-head">

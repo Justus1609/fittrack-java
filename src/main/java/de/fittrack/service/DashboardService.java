@@ -113,6 +113,8 @@ public final class DashboardService {
                 "body", Json.obj("bmi", body.get("bmi"), "weightKg", body.get("weightKg"), "metrics", body.get("metrics"),
                         "weightForecast", Analytics.weightForecast(userId, date, ctx)),
                 "drinks", drinksCompact(userId, date),
+                "checkin", InsightService.compact(userId, date),
+                "connect", ConnectService.compact(userId, date),
                 "fitnessAge", Analytics.computeFitnessAge(userId, date),
                 "briefing", briefing,
                 "load", load);

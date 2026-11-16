@@ -200,6 +200,12 @@ public final class PlanRepository {
         return getSession(userId, sessionId);
     }
 
+    /** Zeitraum eines Plans ändern (z. B. „Gemeinsame Trainings“, wenn ein Termin darüber hinaus geht). */
+    public static void setRange(long userId, long planId, String startDate, String endDate) {
+        Database.update("UPDATE training_plans SET start_date = ?, end_date = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+                startDate, endDate, de.fittrack.domain.Dates.nowIso(), planId, userId);
+    }
+
     public static boolean deleteSession(long userId, long sessionId) {
         return Database.update("DELETE FROM plan_sessions WHERE id = ? AND user_id = ?", sessionId, userId) > 0;
     }

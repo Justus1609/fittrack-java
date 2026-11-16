@@ -19,6 +19,9 @@ import { bindExplain, explainButton } from '../ui/explain.js';
 import { addDays, startOfWeek, todayISO } from '../../shared/dates.js';
 import { ACTIVITY_LEVELS, MEALS, NUTRITION_GOALS } from '../../shared/constants.js';
 import { mountDrinks } from './drinks.js';
+import {
+  bindFavoritesCard, favoritesCard, isFavoriteFood, loadFavorites, rememberMealDialog, starButton, toggleFoodFavorite,
+} from './favorites.js';
 
 const TABS = [
   { key: 'tagebuch', label: 'Tagebuch' },
@@ -39,11 +42,12 @@ const preview = (per100, grams) => ({
 function openFoodModal({ date, meal, sources, onSaved }) {
   const modal = openModal({ title: `${MEALS[meal]} hinzufügen`, subtitle: relativeDay(date), content: '', wide: true, onClose: () => stopCamera() });
   const { body } = modal;
+  loadFavorites().catch(() => {});
   let mode = 'search';
   let selected = null;
 
   const modeTabs = () => html`<div class="segmented" role="tablist" style="margin-bottom:16px">
-    ${[['search', 'Suchen'], ['text', 'Freitext'], ['photo', 'Foto'], ['barcode', 'Barcode'], ['quick', 'Schnelleintrag'], ['custom', 'Eigenes']].map(([k, l]) => html`<button type="button" role="tab" data-mode="${k}" aria-selected="${k === mode}">${l}</button>`)}
+    ${[['search', 'Suchen'], ['text', 'Freitext'], ['photo', 'Foto'], ['barcode', 'Barcode'], ['quick', 'Schnelleintrag'], ['custom', 'Eigenes']].map(([k, l]) => html`<button type="button" role="tab" data-mode="${k}" aria-selected="${String(k === mode)}">${l}</button>`)}
   </div>`;
 
   const mealSelect = (id) => html`<div class="field"><label for="${id}">Mahlzeit</label><select class="select" id="${id}" name="meal">${Object.entries(MEALS).map(([k, v]) => html`<option value="${k}" ${k === meal ? 'selected' : ''}>${v}</option>`)}</select></div>`;
@@ -288,7 +292,8 @@ function openFoodModal({ date, meal, sources, onSaved }) {
     render(body, html`
       <button type="button" class="btn btn-ghost btn-sm" data-mode="search" style="margin-bottom:12px">${icon('chevron-left', 'icon icon-sm')} Zurück zur Suche</button>
       <form class="form" id="amount-form">
-        <div><h3>${food.name}</h3><div class="small muted">${food.category} · ${num(food.per100.kcal)} kcal pro 100 g${food.provider === 'usda' ? ' · Quelle: USDA FoodData Central' : ''}${food.provider === 'off' ? ` · Quelle: Open Food Facts${food.quantity ? ` · Packung ${food.quantity}` : ''}` : ''}</div></div>
+        <div class="row-between" style="align-items:flex-start"><div><h3>${food.name}</h3><div class="small muted">${food.category} · ${num(food.per100.kcal)} kcal pro 100 g${food.provider === 'usda' ? ' · Quelle: USDA FoodData Central' : ''}${food.provider === 'off' ? ` · Quelle: Open Food Facts${food.quantity ? ` · Packung ${food.quantity}` : ''}` : ''}</div></div>
+          ${starButton(isFavoriteFood(food.ref), ['data-food-fav', '1'], isFavoriteFood(food.ref) ? 'Favorit' : 'Merken')}</div>
         <div class="form-row">
           <div class="field"><label for="af-grams">Menge</label>
             <div class="input-group"><input class="input" id="af-grams" name="grams" type="number" min="1" max="3000" step="1" value="${defaultGrams}" required><span class="unit">g</span></div></div>
@@ -310,9 +315,18 @@ function openFoodModal({ date, meal, sources, onSaved }) {
         <div><div class="v">${num(p.fat, 1)}</div><div class="l">Fett g</div></div>`);
     };
     form.addEventListener('input', update);
-    form.addEventListener('click', (e) => {
+    form.addEventListener('click', async (e) => {
       const portion = e.target.closest('[data-portion]');
       if (portion) { form.grams.value = portion.dataset.portion; update(); }
+      const star = e.target.closest('[data-food-fav]');
+      if (star) {
+        try {
+          const on = await toggleFoodFavorite(food.ref, Number(form.grams.value) || null, food.name);
+          star.classList.toggle('is-on', on);
+          star.setAttribute('aria-pressed', String(on));
+          star.querySelector('span').textContent = on ? 'Favorit' : 'Merken';
+        } catch (err) { toastError(err); }
+      }
     });
     update();
     form.grams.select();
@@ -490,7 +504,9 @@ function openEntryModal(entry, onSaved) {
         <div class="field"><label for="ef-meal">Mahlzeit</label><select class="select" id="ef-meal" name="meal">${Object.entries(MEALS).map(([k, v]) => html`<option value="${k}" ${k === entry.meal ? 'selected' : ''}>${v}</option>`)}</select></div>
       </div>
       <div data-error></div></form>`,
-    actions: html`<button type="button" class="btn btn-danger" data-delete style="margin-right:auto">${icon('trash', 'icon icon-sm')} Löschen</button>
+    actions: html`<button type="button" class="btn btn-danger" data-delete>${icon('trash', 'icon icon-sm')} Löschen</button>
+      ${entry.foodRef ? starButton(isFavoriteFood(entry.foodRef), ['data-entry-fav', '1'], isFavoriteFood(entry.foodRef) ? 'Favorit' : 'Merken') : ''}
+      <span style="margin-right:auto"></span>
       <button type="button" class="btn" data-close>Abbrechen</button><button type="submit" class="btn btn-primary" form="entry-form">Speichern</button>`,
   });
   const form = $('#entry-form', dialog);
@@ -502,6 +518,16 @@ function openEntryModal(entry, onSaved) {
       close();
       onSaved();
     } catch (err) { showFormError($('[data-error]', form), err); }
+  });
+  dialog.querySelector('[data-entry-fav]')?.addEventListener('click', async (e) => {
+    const star = e.currentTarget;
+    try {
+      const on = await toggleFoodFavorite(entry.foodRef, entry.grams, entry.name);
+      star.classList.toggle('is-on', on);
+      star.setAttribute('aria-pressed', String(on));
+      star.querySelector('span').textContent = on ? 'Favorit' : 'Merken';
+      onSaved();
+    } catch (err) { toastError(err); }
   });
   dialog.querySelector('[data-delete]').addEventListener('click', async () => {
     try {
@@ -532,7 +558,7 @@ export async function nutritionPage({ query: q }) {
       lead: 'Tagebuch, Trinken, KCAL Battery, Essenspläne und Rezepte aus dem Kühlschrank. Dein Kalorienziel passt sich an Training und Ziel an.',
     })}
     <nav class="tabs" role="tablist" aria-label="Bereiche">
-      ${TABS.map((t) => html`<button type="button" role="tab" data-tab="${t.key}" aria-selected="${t.key === tab}">${t.label}</button>`)}
+      ${TABS.map((t) => html`<button type="button" role="tab" data-tab="${t.key}" aria-selected="${String(t.key === tab)}">${t.label}</button>`)}
     </nav>
     <div data-content>${loadingBlock()}</div>`);
   const content = $('[data-content]', page);
@@ -541,7 +567,11 @@ export async function nutritionPage({ query: q }) {
 
   // ------------------------------------------------------------ Tagebuch
   async function renderDiary() {
-    dayData = await get(`/nutrition/day${query({ date })}`);
+    const [day, favs] = await Promise.all([
+      get(`/nutrition/day${query({ date })}`),
+      loadFavorites(true).catch(() => ({ foods: [], meals: [] })),
+    ]);
+    dayData = day;
     const { battery: b, targets: t, totals, meals } = dayData;
     const br = t.breakdown;
     const profile = state.user?.profile ?? {};
@@ -591,12 +621,15 @@ export async function nutritionPage({ query: q }) {
 
       <section class="card mt-16 drinks" data-drinks-box>${loadingBlock('Lädt Getränke …', { size: 'sm' })}</section>
 
+      <section class="card mt-16 fav-card" data-fav-box>${favoritesCard(favs)}</section>
+
       <div class="grid grid-2 mt-16">
         ${meals.map((m) => html`
           <section class="card meal">
             <div class="meal-head">
               <div><h3>${m.label}</h3><div class="small muted tabular">${num(m.totals.kcal)} kcal · E ${num(m.totals.protein)} g</div></div>
               <div class="row">
+                ${m.items.some((it) => it.foodRef) ? starButton(false, ['data-fav-meal', m.key], null) : ''}
                 <button type="button" class="btn btn-ghost btn-sm" data-copy="${m.key}" title="Einträge vom Vortag übernehmen">${icon('copy', 'icon icon-sm')} Wie gestern</button>
                 <button type="button" class="btn btn-sm" data-add="${m.key}">${icon('plus', 'icon icon-sm')} Hinzufügen</button>
               </div>
@@ -611,6 +644,7 @@ export async function nutritionPage({ query: q }) {
           </section>`)}
       </div>`);
     mountDrinks($('[data-drinks-box]', content), date);
+    bindFavoritesCard($('[data-fav-box]', content), { date, onChange: () => renderTab() });
   }
 
   // ------------------------------------------------------------ Woche
@@ -674,7 +708,7 @@ export async function nutritionPage({ query: q }) {
   }
 
   // ------------------------------------------------------------ Essensplan
-  function generatorForm(previous = {}, aiStatus = null) {
+  function generatorForm(previous = {}, aiStatus = null, favCount = null) {
     return html`<div style="margin-bottom:16px">${aiAccessNotice(aiStatus)}</div>
     <section class="card">
       <div class="card-header"><div><h2>Essensplan generieren</h2><div class="sub">7 Tage, Portionen passend zu deinem Kalorienziel. An Trainingstagen etwas mehr.</div></div></div>
@@ -688,6 +722,9 @@ export async function nutritionPage({ query: q }) {
           <div class="segmented" role="radiogroup" aria-labelledby="mpf-diet">${Object.entries(meta.diets).map(([k, v]) => html`<label><input type="radio" name="diet" value="${k}" ${k === (previous.diet ?? 'all') ? 'checked' : ''}>${v}</label>`)}</div></div>
         <div class="field"><span class="label">Ausschließen</span>
           <div class="row wrap" style="gap:14px">${Object.entries(meta.allergens).map(([k, v]) => html`<label class="checkbox"><input type="checkbox" name="exclude" value="${k}" ${(previous.exclude ?? []).includes(k) ? 'checked' : ''}><span>${v}</span></label>`)}</div></div>
+        ${favCount ? html`<label class="checkbox"><input type="checkbox" name="favorites" ${previous.favorites === false ? '' : 'checked'}>
+          <span><span class="strong">Favoriten einbauen</span><br>${favCount.meals ? `${favCount.meals} Lieblingsgerichte` : ''}${favCount.meals && favCount.foods ? ' und ' : ''}${favCount.foods ? `${favCount.foods} Lieblingslebensmittel` : ''}
+            – jede Woche andere, an wechselnden Tagen</span></label>` : ''}
         <div data-error></div>
         <div class="row" style="justify-content:flex-end">
           ${showGenerator ? html`<button type="button" class="btn" data-cancel-generator>Abbrechen</button>` : ''}
@@ -713,13 +750,14 @@ export async function nutritionPage({ query: q }) {
       </div>
       ${plan.fallbackReason ? html`<div class="notice notice-warning" style="margin-bottom:16px">${status('warning', 'Erstellt ohne KI')}<p class="small muted">${plan.fallbackReason} Deshalb hat der Vorlagen-Generator diesen Plan erstellt.</p></div>` : ''}
       <div class="segmented" role="tablist" aria-label="Tag" style="margin-bottom:16px">
-        ${plan.days.map((d, i) => html`<button type="button" role="tab" data-plan-day="${i}" aria-selected="${i === mealPlanDay}">${weekdayShort(d.date)} ${dateShort(d.date)}</button>`)}
+        ${plan.days.map((d, i) => html`<button type="button" role="tab" data-plan-day="${i}" aria-selected="${String(i === mealPlanDay)}">${weekdayShort(d.date)} ${dateShort(d.date)}</button>`)}
       </div>
       <div class="grid grid-3" style="align-items:start">
         <div class="span-2 grid grid-2">
           ${day.meals.map((m, i) => html`<section class="card mealplan-meal">
             <div class="row-between"><span class="stat-label">${MEALS[m.meal]}</span><span class="small tabular">${num(m.totals.kcal)} kcal</span></div>
-            <h3>${m.title}</h3>
+            <div class="row-between" style="align-items:flex-start"><h3>${m.title}</h3>
+              ${m.favoriteId ? html`<span class="fav-badge small">${icon('star', 'icon icon-sm')} Lieblingsgericht</span>` : starButton(false, ['data-plan-fav', i], null)}</div>
             <ul class="steps-list">${m.items.map((it) => html`<li><span>${it.name}</span><span class="dur">${num(it.grams)} g · ${num(it.kcal)} kcal</span></li>`)}</ul>
             <div class="row-between">
               <span class="tiny muted">E ${num(m.totals.protein)} g · K ${num(m.totals.carbs)} g · F ${num(m.totals.fat)} g</span>
@@ -751,8 +789,9 @@ export async function nutritionPage({ query: q }) {
   async function renderMealPlan(previous) {
     const { plans } = await get('/nutrition/meal-plans');
     if (!plans.length || showGenerator) {
-      const aiStatus = await loadAiStatus();
-      render(content, html`${generatorForm(previous, aiStatus)}
+      const [aiStatus, favs] = await Promise.all([loadAiStatus(), loadFavorites(true).catch(() => ({ foods: [], meals: [] }))]);
+      const favCount = favs.meals.length || favs.foods.length ? { meals: favs.meals.length, foods: favs.foods.length } : null;
+      render(content, html`${generatorForm(previous, aiStatus, favCount)}
         <p class="small muted mt-12">Die Nährwerte stammen aus der Lebensmitteldatenbank und werden vom Server berechnet – auch wenn die KI die Gerichte auswählt.</p>`);
       bindGenerator(aiStatus);
       return;
@@ -776,6 +815,7 @@ export async function nutritionPage({ query: q }) {
         diet: v.diet,
         mealsPerDay: Number(v.mealsPerDay),
         exclude: [].concat(v.exclude ?? []),
+        favorites: form.favorites ? form.favorites.checked : undefined,
       };
       render(content, progressPanel('Dein Essensplan wird erstellt …', aiStatus?.mode === 'claude'
         ? 'Die KI wählt Mahlzeiten, der Server rechnet die Nährwerte nach und prüft den Plan.'
@@ -877,6 +917,32 @@ export async function nutritionPage({ query: q }) {
         toast(`${res.added} Einträge vom Vortag übernommen.`, 'success');
         return renderTab();
       } catch (err) { toastError(err); }
+      return undefined;
+    }
+    if (el('[data-fav-meal]')) {
+      const meal = el('[data-fav-meal]').dataset.favMeal;
+      const items = dayData.meals.find((m) => m.key === meal).items.filter((it) => it.foodRef);
+      const saved = await rememberMealDialog({
+        suggestedTitle: items.slice(0, 3).map((it) => it.name.split(',')[0]).join(', '),
+        meal,
+        body: { fromLog: { date, meal } },
+      });
+      if (saved) renderTab();
+      return undefined;
+    }
+    if (el('[data-plan-fav]')) {
+      const day = currentPlan.days[mealPlanDay] ?? currentPlan.days[0];
+      const m = day.meals[Number(el('[data-plan-fav]').dataset.planFav)];
+      const btn = el('[data-plan-fav]');
+      const saved = await rememberMealDialog({
+        suggestedTitle: m.title,
+        meal: m.meal,
+        body: { items: m.items.filter((it) => it.foodRef).map((it) => ({ foodRef: it.foodRef, grams: it.grams })) },
+      });
+      if (saved) {
+        btn.classList.add('is-on');
+        btn.setAttribute('aria-pressed', 'true');
+      }
       return undefined;
     }
     if (el('[data-plan-day]')) {

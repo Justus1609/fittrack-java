@@ -16,6 +16,7 @@ import { icon } from '../ui/icons.js';
 import { avatarView } from '../ui/avatar.js';
 import { daysText, loadRewards, nextItem, weeksText } from '../ui/rewards.js';
 import { renderTelegram } from './profile-telegram.js';
+import { reduceMotion } from '../lib/motion.js';
 import { ageOn } from '../../shared/dates.js';
 import { ACTIVITY_LEVELS, CALC_BASES, NUTRITION_GOALS, SEXES } from '../../shared/constants.js';
 
@@ -88,7 +89,7 @@ function heroCard(user, rewards) {
   </section>`;
 }
 
-export async function profilePage() {
+export async function profilePage({ query: q } = {}) {
   const [{ user }, ai, rewards] = await Promise.all([get('/profile'), loadAiStatus(), loadRewards()]);
   state.user = user;
   const p = user.profile;
@@ -135,6 +136,7 @@ export async function profilePage() {
 
         <section class="card" data-security>${loadingSmall()}</section>
         <section class="card" data-calendar>${loadingSmall()}</section>
+        <section class="card" data-calendar-import>${loadingSmall()}</section>
         <section class="card" data-telegram>${loadingSmall()}</section>
         <section class="card" data-demo>${loadingSmall()}</section>
 
@@ -179,7 +181,16 @@ export async function profilePage() {
   const demoBox = $('[data-demo]', page);
   renderSecurity(securityBox);
   renderCalendar(calendarBox);
-  renderTelegram($('[data-telegram]', page), user);
+  // Kalender verbinden (Feature 4): eigener Chunk, lädt erst hier
+  const importBox = $('[data-calendar-import]', page);
+  import('./calendar-import.js').then((m) => m.renderCalendarImport(importBox)).then(() => {
+    if (q?.get('section') === 'calendar') importBox.scrollIntoView({ block: 'start', behavior: reduceMotion() ? 'auto' : 'smooth' });
+  }).catch(() => {});
+  const telegramBox = $('[data-telegram]', page);
+  // Sprung aus Insights („Erinnerung per Telegram einrichten“): Karte zeigen, sobald sie gezeichnet ist
+  renderTelegram(telegramBox, user).then(() => {
+    if (q?.get('section') === 'telegram') telegramBox.scrollIntoView({ block: 'start', behavior: reduceMotion() ? 'auto' : 'smooth' });
+  });
   renderDemo(demoBox, user);
 
   page.addEventListener('click', async (e) => {

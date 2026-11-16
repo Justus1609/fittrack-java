@@ -284,6 +284,50 @@ export const WIDGET_DEFS = {
     },
   },
 
+  // Tages-Check-in (Insights): wie viele Fragen heute beantwortet sind, dazu der stärkste Fund
+  checkin: {
+    icon: 'scatter',
+    href: '/insights',
+    render(d, size) {
+      const c = d.checkin;
+      if (!c?.total) {
+        return html`<div class="stack" style="gap:4px"><span class="stat-value" aria-hidden="true">–</span>
+          <span class="small muted">Noch keine Fragen</span><span class="tiny muted">Ein paar Fragen am Abend zeigen, was deine Erholung beeinflusst</span></div>`;
+      }
+      const done = c.answered === c.total;
+      return html`
+        <div>
+          <div class="stat-value">${c.answered}<span class="unit">von ${c.total}</span></div>
+          <div class="small muted">${done ? 'Heute alles beantwortet' : 'Fragen heute beantwortet'}</div>
+        </div>
+        ${meter((c.answered / c.total) * 100, { thin: true, level: done ? 'good' : '', label: `${c.answered} von ${c.total} Fragen beantwortet` })}
+        ${c.top && size === 'm' ? html`<p class="tiny muted" style="margin:0">${c.top.title}: <span class="mono">${c.top.value} ${c.top.unit}</span></p>` : ''}`;
+    },
+  },
+
+  // Connect: offene Einladungen und das nächste gemeinsame Training (auf dem Handy der Weg zu Connect)
+  connect: {
+    icon: 'users',
+    href: '/connect',
+    render(d, size) {
+      const c = d.connect;
+      if (!c?.friends) {
+        return html`<div class="stack" style="gap:4px"><span class="stat-value" aria-hidden="true">–</span>
+          <span class="small muted">Noch niemand verbunden</span><span class="tiny muted">Lade Freunde ein und trainiert zusammen</span></div>`;
+      }
+      if (c.incoming) {
+        return html`<div><div class="stat-value">${c.incoming}</div><div class="small muted">${c.incoming === 1 ? 'Einladung wartet' : 'Einladungen warten'} auf dich</div></div>`;
+      }
+      if (c.next) {
+        return html`<div><div class="small muted">Nächstes gemeinsames Training</div>
+          <div class="strong mt-4">${c.next.title} mit ${c.next.with.name.split(' ')[0]}</div>
+          <div class="small muted tabular">${relativeDay(c.next.date)} · ${c.next.time} Uhr</div></div>`;
+      }
+      return html`<div><div class="stat-value">${c.friends}</div><div class="small muted">${c.friends === 1 ? 'Freund' : 'Freunde'} verbunden</div>
+        ${size === 'm' ? html`<div class="tiny muted mt-4">Plant ein gemeinsames Training</div>` : ''}</div>`;
+    },
+  },
+
   // Trinken und Koffein: Stand heute, ein Tipp trägt 250 ml Wasser ein
   drinks: {
     icon: 'droplet',

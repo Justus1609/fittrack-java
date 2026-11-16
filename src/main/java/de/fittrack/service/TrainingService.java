@@ -116,8 +116,19 @@ public final class TrainingService {
                 climate = PlanWeatherService.climateWeeks(place, range.planStart(), range.weeks());
             }
         }
-        Produced produced = produce(userId, input, range, onProgress, signal, templateOnly, List.of(),
-                PlanWeatherService.promptLines(environment, climate));
+        // Kalender (Feature 4): feste Sporttermine und volle Tage gehen in den Prompt
+        List<String> promptEnv = new ArrayList<>(PlanWeatherService.promptLines(environment, climate));
+        boolean calendar = !templateOnly && CalendarImportService.connected(userId);
+        if (calendar) {
+            onProgress.accept(progress("Termine aus deinem Kalender lesen …", 0.02));
+            String until = Dates.addDays(range.planStart(), Math.min(range.weeks(), 8) * 7 - 1);
+            try {
+                promptEnv.addAll(CalendarImportService.promptLines(userId, range.planStart(), until));
+            } catch (RuntimeException e) {
+                calendar = false;
+            }
+        }
+        Produced produced = produce(userId, input, range, onProgress, signal, templateOnly, List.of(), promptEnv);
 
         onProgress.accept(progress("Plan wird gespeichert …", 0.97));
         List<ObjectNode> sessions = toSessions(userId, produced.raw(), range, 0, environment);
@@ -139,6 +150,14 @@ public final class TrainingService {
         if (environment != null && !environment.equals("indoor")) {
             onProgress.accept(progress("Wetter der nächsten 16 Tage prüfen …", 0.99));
             PlanWeatherService.refreshQuietly(userId, planId, Dates.todayIso());
+        }
+        if (calendar) {
+            onProgress.accept(progress("Einheiten in freie Zeiten deines Kalenders legen …", 0.99));
+            try {
+                CalendarFitService.fit(userId, planId, Math.min(range.weeks(), 8), true);
+            } catch (RuntimeException e) {
+                LOG.warning("[Kalender] Anpassen des neuen Plans fehlgeschlagen: " + e.getMessage());
+            }
         }
         return PlanRepository.getPlan(userId, planId);
     }
@@ -558,7 +577,8 @@ public final class TrainingService {
             events.add(new Ics.Event(
                     "fittrack-session-" + s.get("id").asText() + "@fittrack.local",
                     s.get("date").asText(),
-                    time,
+                    // Gemeinsame Trainings haben eine feste Uhrzeit, sonst gilt die gewählte Standardzeit
+                    Json.str(s, "time") != null && Json.str(s, "time").matches("([01]\\d|2[0-3]):[0-5]\\d") ? Json.str(s, "time") : time,
                     duration != null && duration.isNumber() ? (int) Math.round(duration.doubleValue()) : null,
                     ("done".equals(status) ? "✓ " : "") + Js.text(s.get("title")),
                     String.join("\n", details),

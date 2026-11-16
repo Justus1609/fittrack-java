@@ -79,6 +79,9 @@ public class AppLifecycleListener implements ServletContextListener {
             }, 2 * 60, 3 * 60 * 60, TimeUnit.SECONDS);
         }
 
+        // Connect: Einladungen zu gemeinsamen Trainings und Antworten auch per Telegram (nur an verbundene Nutzer)
+        de.fittrack.service.ConnectService.setNotifier(new de.fittrack.service.telegram.TelegramConnect());
+
         // Telegram (eigener Thread, damit eine hängende Verbindung die Wartung nicht aufhält):
         // regelmäßig eingehende Nachrichten abholen und fällige Mahlzeiten verschicken
         if (config.telegram.configured && config.telegram.intervalSeconds > 0) {

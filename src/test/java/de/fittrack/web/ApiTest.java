@@ -140,7 +140,8 @@ class ApiTest {
         api.call("POST", "/metrics", Json.obj("date", Dates.todayIso(), "type", "resting_hr", "value", 52));
         JsonNode dash = api.call("GET", "/dashboard").data();
         assertEquals("Testperson", dash.get("user").get("name").asText());
-        assertEquals(15, dash.get("layout").size(), "Standard-Dashboard inkl. Trinken");
+        assertEquals(17, dash.get("layout").size(), "Standard-Dashboard inkl. Trinken, Tages-Check-in und Connect");
+        assertEquals(0, dash.get("checkin").get("total").asInt(), "ohne Fragen nichts zu beantworten");
         assertTrue(dash.get("fitnessAge").get("available").asBoolean());
         assertEquals("Schätzung aus Ruhepuls", dash.get("fitnessAge").get("source").asText());
         assertEquals(7, dash.get("energy").get("history").size());

@@ -10,13 +10,16 @@ import { toastError } from './feedback.js';
 import { clearOffline } from '../lib/offline.js';
 import { avatarView } from './avatar.js';
 import { loadRewards, paintStreaks } from './rewards.js';
+import { mountWeatherWidget } from './weather-widget.js';
 
 const NAV = [
   { key: 'dashboard', href: '#/dashboard', label: 'Dashboard', icon: 'dashboard' },
   { key: 'training', href: '#/training', label: 'Training', icon: 'dumbbell' },
-  { key: 'body', href: '#/body', label: 'Körperdaten', icon: 'heart' },
+  { key: 'body', href: '#/body', label: 'Körperdaten', short: 'Körper', icon: 'heart' },
+  { key: 'insights', href: '#/insights', label: 'Insights', icon: 'scatter' },
   { key: 'nutrition', href: '#/nutrition', label: 'Ernährung', icon: 'utensils' },
-  { key: 'coach', href: '#/coach', label: 'KI-Coach', icon: 'message' },
+  { key: 'connect', href: '#/connect', label: 'Connect', icon: 'users', desktopOnly: true },
+  { key: 'coach', href: '#/coach', label: 'KI-Coach', short: 'Coach', icon: 'message' },
 ];
 
 export async function logout() {
@@ -37,7 +40,9 @@ function shell() {
       <aside class="sidebar">
         <a class="brand" href="#/dashboard"><span class="brand-mark">${icon('pulse')}</span>FitTrack</a>
         <nav class="nav" aria-label="Hauptnavigation">
-          ${NAV.map((n) => html`<a href="${n.href}" data-nav="${n.key}">${icon(n.icon)}<span>${n.label}</span></a>`)}
+          ${NAV.map((n) => html`<a href="${n.href}" data-nav="${n.key}" class="${n.desktopOnly ? 'nav-desktop' : ''}">${icon(n.icon)}${n.short
+            ? html`<span class="nav-long">${n.label}</span><span class="nav-short" aria-hidden="true">${n.short}</span>`
+            : html`<span>${n.label}</span>`}</a>`)}
         </nav>
         <div class="sidebar-footer">
           <a class="sidebar-user" href="#/profile" aria-label="${name} – zum Profil">
@@ -52,7 +57,10 @@ function shell() {
           </nav>
         </div>
       </aside>
-      <main id="main" class="main" tabindex="-1"></main>
+      <main id="main" class="main" tabindex="-1">
+        <div class="topbar"><div class="wxw" data-weather></div></div>
+        <div id="page-slot"></div>
+      </main>
     </div>`;
 }
 
@@ -68,12 +76,13 @@ function bindShell(root) {
 
 /** Rendert die Seite in den Hauptbereich und markiert den aktiven Menüpunkt. */
 export function mountPage(navKey, content) {
-  let main = $('#main');
+  let main = $('#page-slot');
   destroyCharts();
   if (!main) {
     render($('#app'), shell());
     bindShell($('#app'));
-    main = $('#main');
+    main = $('#page-slot');
+    mountWeatherWidget($('[data-weather]'));
     // Serien in der Seitenleiste: sofort aus dem letzten Stand, dann frisch vom Server
     paintStreaks();
     loadRewards().catch(() => { /* ohne Serien weiter */ });

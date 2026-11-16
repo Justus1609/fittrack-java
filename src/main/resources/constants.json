@@ -52,6 +52,14 @@
       "size": "m"
     },
     {
+      "id": "checkin",
+      "size": "s"
+    },
+    {
+      "id": "connect",
+      "size": "s"
+    },
+    {
       "id": "kcal-week",
       "size": "l"
     },
@@ -310,6 +318,20 @@
       "sizes": [
         "m",
         "l"
+      ]
+    },
+    "connect": {
+      "title": "Gemeinsam trainieren",
+      "sizes": [
+        "s",
+        "m"
+      ]
+    },
+    "checkin": {
+      "title": "Tages-Check-in",
+      "sizes": [
+        "s",
+        "m"
       ]
     },
     "energy": {

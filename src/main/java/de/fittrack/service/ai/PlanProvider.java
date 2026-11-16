@@ -58,6 +58,11 @@ public interface PlanProvider {
         /** Nur Essenspläne mit KI: erlaubte Lebensmittel und Aufteilung der Mahlzeiten. */
         public List<ObjectNode> foods = List.of();
         public List<MealGenerator.Share> split = List.of();
+        /** Nur Essenspläne mit KI: Lieblingsgerichte, -lebensmittel und Gerichte der Vorwoche als Zeilen für den Prompt. */
+        public List<String> favoriteLines = List.of();
+        /** Anderes Modell bzw. andere Gründlichkeit als in der Konfiguration (z. B. Haiku für Essen aus Telegram). */
+        public String model;
+        public String effort;
 
         public Options copy() {
             Options o = new Options();
@@ -70,6 +75,9 @@ public interface PlanProvider {
             o.maxTokens = maxTokens;
             o.foods = foods;
             o.split = split;
+            o.favoriteLines = favoriteLines;
+            o.model = model;
+            o.effort = effort;
             return o;
         }
     }

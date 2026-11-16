@@ -305,7 +305,8 @@ export async function planPage({ params, query: q }) {
         actions: html`
           <button type="button" class="btn" data-act="add">${icon('plus', 'icon icon-sm')} Einheit</button>
           ${canReplan() ? html`<button type="button" class="btn" data-act="replan" title="Nach Krankheit oder Pause: restliche Wochen neu planen">${icon('refresh', 'icon icon-sm')} Anpassen</button>` : ''}
-          <button type="button" class="btn" data-act="export">${icon('download', 'icon icon-sm')} Kalender</button>
+          ${plan.status === 'active' ? html`<button type="button" class="btn" data-act="calendar-fit" title="Termine aus deinem Kalender berücksichtigen">${icon('calendar', 'icon icon-sm')} Kalender abgleichen</button>` : ''}
+          <button type="button" class="btn" data-act="export">${icon('download', 'icon icon-sm')} Export</button>
           <button type="button" class="btn btn-ghost btn-icon" data-act="print" aria-label="Plan drucken" title="Drucken / als PDF">${icon('printer')}</button>
           <button type="button" class="btn btn-ghost btn-icon" data-act="archive" aria-label="${plan.status === 'active' ? 'Plan archivieren' : 'Plan wieder aktivieren'}" title="${plan.status === 'active' ? 'Archivieren' : 'Wieder aktivieren'}">${icon(plan.status === 'active' ? 'archive' : 'refresh')}</button>
           <button type="button" class="btn btn-ghost btn-icon btn-danger" data-act="delete" aria-label="Plan löschen" title="Plan löschen">${icon('trash')}</button>`,
@@ -492,7 +493,7 @@ export async function planPage({ params, query: q }) {
       ${header()}
       <div class="row-between wrap mt-24" style="margin-bottom:16px">
         <div class="segmented" role="tablist" aria-label="Ansicht">
-          ${VIEWS.map((v) => html`<button type="button" role="tab" data-view="${v.key}" aria-selected="${v.key === view}">${v.label}</button>`)}
+          ${VIEWS.map((v) => html`<button type="button" role="tab" data-view="${v.key}" aria-selected="${String(v.key === view)}">${v.label}</button>`)}
         </div>
         ${part.nav}
       </div>
@@ -555,6 +556,8 @@ export async function planPage({ params, query: q }) {
           } catch (err) { toastError(err); }
         },
       });
+    } else if (act === 'calendar-fit') {
+      (await import('./calendar-import.js')).openCalendarFit(id, () => reload());
     } else if (act === 'export') {
       openExportModal(plan);
     } else if (act === 'replan') {

@@ -26,7 +26,8 @@ import java.util.function.DoubleSupplier;
 
 /**
  * Beispieldaten für ein Konto (Erweiterung F12, Logik aus dem Seed-Skript):
- * 90 Tage Körperdaten, ein laufender Halbmarathon-Plan, 14 Tage Ernährungstagebuch, ein Essensplan.
+ * 90 Tage Körperdaten, ein laufender Halbmarathon-Plan, 14 Tage Ernährungstagebuch, ein Essensplan
+ * und 6 Wochen Tages-Check-in (Insights).
  * Pläne kommen immer vom Vorlagen-Generator, es entstehen keine API-Kosten.
  */
 public final class DemoDataService {
@@ -53,7 +54,7 @@ public final class DemoDataService {
     public static ObjectNode clear(long userId) {
         long[] counts = new long[1];
         Database.transaction(() -> {
-            for (String table : List.of("body_metrics", "training_plans", "workouts", "food_log", "drink_log", "custom_foods", "meal_plans")) {
+            for (String table : List.of("body_metrics", "training_plans", "workouts", "food_log", "drink_log", "custom_foods", "meal_plans", "checkin_questions", "food_favorites")) {
                 counts[0] += Database.update("DELETE FROM " + table + " WHERE user_id = ?", userId);
             }
             BriefingRepository.deleteForUser(userId);
@@ -182,13 +183,17 @@ public final class DemoDataService {
         // ---------------------------------------------------------- Essensplan für diese Woche
         MealPlanService.generateMealPlanForUser(userId, today, "all", 4, List.of(), p -> { }, new StreamSignal(), true);
 
+        // ---------------------------------------------------------- Tages-Check-in (6 Wochen, passend zu den Körperdaten)
+        ObjectNode checkin = InsightDemoData.seed(userId);
+
         return Json.obj(
                 "metrics", metricCount,
                 "plan", Json.obj("id", plan.get("id"), "title", plan.get("title"), "sessions", plan.get("sessions").size(), "done", done, "eventDate", eventDate),
                 "foodLogEntries", entries.size(),
                 "drinks", drinks,
                 "strengthWorkouts", strength,
-                "mealPlans", 1);
+                "mealPlans", 1,
+                "checkinAnswers", checkin.get("answers"));
     }
 
     private static ObjectNode demoExercise(String name, int sets, long reps, double kg) {

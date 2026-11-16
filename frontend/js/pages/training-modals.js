@@ -76,6 +76,7 @@ function sessionWeatherDetails(s) {
     ${w ? html`<div class="row wrap" style="gap:8px">${icon(w.icon)}<strong>${w.label}</strong><span class="small muted">${weatherFacts(w)}</span>${st ? status(st.level, st.label) : ''}</div>
       ${w.reasons?.length ? html`<div class="small muted mt-4">${w.reasons.join(' · ')}</div>` : ''}` : ''}
     ${s.weatherNote ? html`<div class="small mt-4 with-icon">${icon('info', 'icon icon-sm')} ${s.weatherNote}</div>` : ''}
+    ${s.calendarNote ? html`<div class="small mt-4 with-icon">${icon('calendar', 'icon icon-sm')} ${s.calendarNote}</div>` : ''}
     ${s.place === 'indoor' && !s.weatherNote ? html`<div class="small mt-4 with-icon">${icon('home', 'icon icon-sm')} Drinnen geplant</div>` : ''}
     ${s.weatherMove ? html`<div class="tiny muted mt-4">Ursprünglich am ${weekdayShort(s.weatherMove.from)} ${dateShort(s.weatherMove.from)} geplant.</div>` : ''}
   </div>`;

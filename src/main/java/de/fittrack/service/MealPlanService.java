@@ -62,8 +62,10 @@ public final class MealPlanService {
                         items.add(Json.obj("foodId", item.get("foodId"), "grams", item.get("grams"), "food", null));
                     }
                 }
-                meals.add(Json.obj("meal", meal.get("meal"), "title", meal.get("title"), "items", Json.arr(items),
-                        "totals", NutritionService.totalsOf(items)));
+                ObjectNode m = Json.obj("meal", meal.get("meal"), "title", meal.get("title"), "items", Json.arr(items),
+                        "totals", NutritionService.totalsOf(items));
+                if (meal.has("favoriteId")) m.set("favoriteId", meal.get("favoriteId"));
+                meals.add(m);
             }
             List<JsonNode> totals = new ArrayList<>();
             for (ObjectNode m : meals) totals.add(m.get("totals"));
@@ -138,6 +140,13 @@ public final class MealPlanService {
     /** @param templateOnly nur Vorlagen, ohne Tageslimit und Verbrauchseintrag (Beispieldaten) */
     public static ObjectNode generateMealPlanForUser(long userId, String startDate, String diet, int mealsPerDay, List<String> exclude,
                                                      Consumer<ObjectNode> onProgress, StreamSignal signal, boolean templateOnly) throws Exception {
+        return generateMealPlanForUser(userId, startDate, diet, mealsPerDay, exclude, onProgress, signal, templateOnly, true);
+    }
+
+    /** @param useFavorites Lieblingsgerichte und -lebensmittel einbauen (FavoriteService) */
+    public static ObjectNode generateMealPlanForUser(long userId, String startDate, String diet, int mealsPerDay, List<String> exclude,
+                                                     Consumer<ObjectNode> onProgress, StreamSignal signal, boolean templateOnly,
+                                                     boolean useFavorites) throws Exception {
         User user = UserRepository.findById(userId);
         if (!templateOnly) AiAccess.checkDailyLimit(userId);
         UserContext ctx = UserContext.of(userId, startDate);
@@ -169,16 +178,40 @@ public final class MealPlanService {
         ObjectNode plan = null;
         ObjectNode validation = null;
         String fallbackReason = null;
+        List<Long> favoritesUsed = List.of();
 
         PlanProvider.Options options = new PlanProvider.Options();
         options.onProgress = onProgress;
         options.signal = signal;
 
+        // Lieblingsgerichte für diese Woche (rotierend) – sie setzt der Server ein, bei der KI und bei den Vorlagen
+        List<String> mealTypes = new ArrayList<>();
+        for (MealGenerator.Share sh : MealGenerator.splitFor(mealsPerDay)) if (!mealTypes.contains(sh.meal())) mealTypes.add(sh.meal());
+        List<FavoriteService.Pick> picks = useFavorites ? FavoriteService.pickMeals(userId, startDate, diet, exclude, mealTypes) : List.of();
+
         if (provider.id().equals("claude")) {
             List<ObjectNode> foods = new ArrayList<>();
             for (JsonNode f : LocalFoodProvider.catalog().get("foods")) if (MealGenerator.foodAllowed(f, diet, exclude)) foods.add((ObjectNode) f);
+            List<ObjectNode> favoriteFoods = useFavorites ? FavoriteService.allowedFoods(userId, diet, exclude) : List.of();
+            java.util.Set<String> refs = new java.util.HashSet<>();
+            for (ObjectNode f : foods) refs.add(f.get("ref").asText());
+            Map<String, JsonNode> names = new HashMap<>();
+            for (ObjectNode f : foods) names.put(f.get("ref").asText(), f);
+            // Favoriten aus eigenen Lebensmitteln, USDA oder Open Food Facts kommen zusätzlich in die erlaubte Liste
+            for (ObjectNode f : favoriteFoods) if (refs.add(f.get("ref").asText())) foods.add(f);
+            for (FavoriteService.Pick p : picks) {
+                for (JsonNode it : p.favorite().get("items")) {
+                    String ref = it.get("foodRef").asText();
+                    JsonNode food = FoodService.getFood(userId, ref);
+                    if (food instanceof ObjectNode o) {
+                        names.put(ref, o);
+                        if (refs.add(ref)) foods.add(o);
+                    }
+                }
+            }
             options.foods = foods;
             options.split = MealGenerator.splitFor(mealsPerDay);
+            if (useFavorites) options.favoriteLines = FavoriteService.promptLines(picks, favoriteFoods, FavoriteService.previousTitles(userId, startDate), dates, names);
             options.onUsage = (usage, model) -> AiAccess.recordUsage(userId, "meal_plan", usage, model);
             try {
                 if (AiAccess.remainingTokens(user) < 8000) {
@@ -192,6 +225,7 @@ public final class MealPlanService {
                     if (rawDays != null && rawDays.isArray()) {
                         for (int i = 0; i < rawDays.size() && i < dates.size(); i++) ((ObjectNode) rawDays.get(i)).put("date", dates.get(i));
                     }
+                    favoritesUsed = FavoriteService.applyPicks(userId, raw, picks);
                     plan = enrich(userId, raw);
                     if (plan.get("days").size() == dates.size()) rebalanceToTargets(plan, dayTargets);
                     validation = Validators.validateMealPlan(plan, dayTargets, diet, exclude);
@@ -209,6 +243,7 @@ public final class MealPlanService {
                 onProgress.accept(progress(fallbackReason + " Der Vorlagen-Generator springt ein …", 0.6));
                 provider = TemplateProvider.INSTANCE;
                 plan = null;
+                favoritesUsed = List.of();
             }
         }
 
@@ -219,7 +254,9 @@ public final class MealPlanService {
             } catch (MealGenerator.NoRecipesException e) {
                 throw HttpError.badRequest(e.getMessage());
             }
+            favoritesUsed = FavoriteService.applyPicks(userId, raw, picks);
             plan = enrich(userId, raw);
+            if (!favoritesUsed.isEmpty() && plan.get("days").size() == dates.size()) rebalanceToTargets(plan, dayTargets);
             validation = Validators.validateMealPlan(plan, dayTargets, diet, exclude);
             if (!templateOnly) AiAccess.recordUsage(userId, "meal_plan", null, null);
         }
@@ -236,7 +273,8 @@ public final class MealPlanService {
                 "validation", validation.get("checks"),
                 "provider", provider.id(),
                 "providerLabel", provider.label(),
-                "fallbackReason", fallbackReason);
+                "fallbackReason", fallbackReason,
+                "favoritesUsed", Json.arr(favoritesUsed));
         long id = NutritionRepository.createMealPlan(userId, dates.get(0), dates.get(dates.size() - 1), "ai", data);
         return NutritionRepository.getMealPlan(userId, id);
     }

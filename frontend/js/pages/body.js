@@ -97,7 +97,7 @@ export async function bodyPage({ query: q }) {
       actions: html`<button type="button" class="btn btn-primary" data-add-metric>${icon('plus', 'icon icon-sm')} Wert eintragen</button>`,
     })}
     <nav class="tabs" role="tablist" aria-label="Bereiche">
-      ${TABS.map((t) => html`<button type="button" role="tab" data-tab="${t.key}" aria-selected="${t.key === tab}">${t.label}</button>`)}
+      ${TABS.map((t) => html`<button type="button" role="tab" data-tab="${t.key}" aria-selected="${String(t.key === tab)}">${t.label}</button>`)}
     </nav>
     <div data-content>${loadingBlock()}</div>`);
   const content = $('[data-content]', page);
@@ -116,7 +116,7 @@ export async function bodyPage({ query: q }) {
       <div class="metric-tiles">
         ${Object.entries(METRIC_TYPES).map(([type, d]) => {
           const mm = data.metrics[type];
-          return html`<button type="button" class="metric-tile" data-metric="${type}" aria-pressed="${type === metric}">
+          return html`<button type="button" class="metric-tile" data-metric="${type}" aria-pressed="${String(type === metric)}">
             <span class="row stat-label" style="gap:6px">${icon(METRIC_ICONS[type], 'icon icon-sm')}${d.label}</span>
             <span class="stat-value">${mm.latest ? num(mm.latest.value, d.decimals) : '–'}<span class="unit">${mm.latest ? d.unit : ''}</span></span>
             <span class="delta ${trendClass(type, mm.trend)}">${mm.trend != null ? `${signed(mm.trend, d.decimals)} ${d.unit} / Woche` : mm.latest ? dateMedium(mm.latest.date) : 'keine Daten'}</span>
@@ -127,7 +127,7 @@ export async function bodyPage({ query: q }) {
       <div class="row-between wrap mt-24" style="margin-bottom:12px">
         <h2>${def.label}</h2>
         <div class="segmented" role="group" aria-label="Zeitraum">
-          ${RANGES.map((r) => html`<button type="button" data-range="${r}" aria-pressed="${r === range}">${r === 365 ? '1 Jahr' : `${r} Tage`}</button>`)}
+          ${RANGES.map((r) => html`<button type="button" data-range="${r}" aria-pressed="${String(r === range)}">${r === 365 ? '1 Jahr' : `${r} Tage`}</button>`)}
         </div>
       </div>
       ${m.series.length ? html`
@@ -192,16 +192,14 @@ export async function bodyPage({ query: q }) {
 
   // ------------------------------------------------------------ Analysen
   async function renderAnalytics() {
-    const [energy, fitness, body, load, insights, zones] = await Promise.all([
+    const [energy, fitness, body, load, zones] = await Promise.all([
       get(`/analytics/energy${query({ date: today, days: 14 })}`),
       get(`/analytics/fitness-age${query({ date: today })}`),
       get(`/analytics/body${query({ date: today, days: 30 })}`),
       get(`/analytics/load${query({ date: today, days: 42 })}`),
-      get(`/analytics/insights${query({ date: today })}`),
       get(`/analytics/zones${query({ date: today })}`),
     ]);
     const loadLevel = { good: 'good', info: 'warning', warning: 'warning', critical: 'critical' }[load.status.level] ?? 'warning';
-    const insightLevel = { good: 'good', info: 'neutral', warning: 'warning' };
     const e = energy.today;
     const level = energyStatus(e.current);
     const rec = e.recommendation;
@@ -287,16 +285,12 @@ export async function bodyPage({ query: q }) {
           <p class="tiny muted mt-12">Der BMI unterscheidet nicht zwischen Muskeln und Fett. Bei viel Muskelmasse ist der Körperfettanteil aussagekräftiger.</p>
         </section>
 
-        <section class="card span-2">
-          <div class="card-header"><div><h2>Zusammenhänge in deinen Daten</h2><div class="sub">Automatisch gefunden in den letzten ${insights.days} Tagen – nur mit genug Datenpunkten</div></div>${icon('trending-up')}</div>
-          ${insights.insights.length ? html`<div class="insights">${insights.insights.map((i) => html`
-            <article class="insight status-${insightLevel[i.level] ?? 'neutral'}">
-              <div class="row" style="gap:8px">${icon(i.icon in { moon: 1, pulse: 1, heart: 1, utensils: 1, calendar: 1, activity: 1 } ? i.icon : 'info', 'icon icon-sm')}<strong>${i.title}</strong></div>
-              <p class="small">${i.text}</p>
-              <span class="tiny muted">${i.dataPoints} Datenpunkte</span>
-            </article>`)}</div>`
-            : html`<p class="small muted">${insights.hint}</p>`}
-        </section>
+        <a class="card card-link span-2" href="#/insights">
+          <div class="card-header" style="margin-bottom:0;align-items:center">
+            <div><h2>Zusammenhänge in deinen Daten</h2><div class="sub">Was Schlaf, HRV und Erholung beeinflusst – aus deinen Körperdaten und dem täglichen Check-in</div></div>
+            <span class="row small muted" style="gap:6px">Zu Insights ${icon('arrow-right', 'icon icon-sm')}</span>
+          </div>
+        </a>
 
         <div class="span-2">${chartCard({
           id: 'load-chart',

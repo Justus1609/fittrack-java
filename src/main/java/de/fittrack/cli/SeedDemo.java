@@ -11,6 +11,7 @@ import de.fittrack.repository.User;
 import de.fittrack.repository.UserRepository;
 import de.fittrack.service.AvatarService;
 import de.fittrack.service.DemoDataService;
+import de.fittrack.service.InsightDemoData;
 
 import java.util.List;
 
@@ -68,6 +69,7 @@ public final class SeedDemo {
         long adminId = createSimpleUser(ADMIN_EMAIL, ADMIN_PASSWORD, "Admin FitTrack", Json.obj());
         UserRepository.setRole(adminId, "admin");
         UserRepository.setAiStatus(adminId, "approved");
+        InsightDemoData.seed(adminId); // Beispielfragen mit 6 Wochen Antworten, damit Insights sofort Muster zeigt
         long lenaId = createSimpleUser("lena@fittrack.local", "Lena1234!", "Lena Beispiel", Json.obj());
         long tomId = createSimpleUser("tom@fittrack.local", "Tom12345!", "Tom Test", Json.obj("sex", "male", "heightCm", 184));
 

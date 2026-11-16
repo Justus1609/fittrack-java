@@ -86,6 +86,20 @@ const TOPICS = {
     ],
     source: 'Riegel, American Scientist 1981.',
   },
+  insights: {
+    title: 'Insights',
+    lead: 'Wie FitTrack aus deinen Antworten und Körperdaten Muster findet – und warum nicht jeder Unterschied zählt.',
+    rows: [
+      ['Gruppen', 'Ja/Nein-Fragen teilen die Tage in „Ja“ und „Nein“, Skalen am Median in „hoch“ und „niedrig“'],
+      ['Zielwerte', 'Erholung (Energielevel am Morgen), Schlaf, HRV und Ruhepuls am nächsten Morgen – dazu deine Skalenfragen am selben Tag'],
+      ['Prozent', 'Unterschied der Mittelwerte im Verhältnis zur Vergleichsgruppe: (Ø Ja − Ø Nein) ÷ Ø Nein'],
+      ['Zufall?', 'Permutationstest: Die Antworten werden 2.000-mal zufällig gemischt. Nur wenn der echte Unterschied fast nie zufällig entsteht, zählt er'],
+      ['Viele Tests', 'Benjamini-Hochberg-Korrektur über alle Vergleiche (q ≤ 0,1), sonst wären bei vielen Fragen immer ein paar Zufallstreffer dabei'],
+      ['Mindestmaß', 'Ab 14 Tagen je Frage, mindestens 5 Tage je Gruppe und einem Effekt von mindestens 0,3 Standardabweichungen (Cohens d)'],
+      ['Sicherheit', 'Drei Punkte: q ≤ 0,01 deutlich, ≤ 0,05 wahrscheinlich, ≤ 0,1 erster Hinweis'],
+    ],
+    source: 'Good, Permutation Tests (2005); Benjamini & Hochberg, J. R. Stat. Soc. B 1995. Ein Zusammenhang ist kein Beweis für Ursache und Wirkung.',
+  },
   weight: {
     title: 'Gewichtsprognose',
     lead: 'Wann du dein Zielgewicht beim aktuellen Trend erreichst.',

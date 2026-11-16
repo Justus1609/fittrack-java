@@ -119,6 +119,8 @@ export const WEEKDAYS_LONG = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'F
 /** Verfügbare Dashboard-Widgets und ihre erlaubten Größen. */
 export const WIDGETS = {
   briefing: { title: 'Dein Coach heute', sizes: ['m', 'l'] },
+  checkin: { title: 'Tages-Check-in', sizes: ['s', 'm'] },
+  connect: { title: 'Gemeinsam trainieren', sizes: ['s', 'm'] },
   energy: { title: 'Energielevel', sizes: ['s', 'm'] },
   kcal: { title: 'KCAL Battery', sizes: ['s', 'm'] },
   today: { title: 'Training heute', sizes: ['m', 'l'] },
@@ -140,6 +142,8 @@ export const DEFAULT_DASHBOARD = [
   { id: 'energy', size: 'm' },
   { id: 'kcal', size: 'm' },
   { id: 'today', size: 'm' },
+  { id: 'checkin', size: 's' },
+  { id: 'connect', size: 's' },
   { id: 'kcal-week', size: 'l' },
   { id: 'training-week', size: 'm' },
   { id: 'load', size: 's' },

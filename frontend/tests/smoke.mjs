@@ -190,6 +190,52 @@ await step('Trinken: Wasser antippen, Ziel und Einträge', async () => {
   await shot('10b-trinken');
 });
 
+await step('Insights: Muster aus Beispieldaten, Frage hinzufügen, Ja/Nein und Regler beantworten', async () => {
+  await go('/insights');
+  await page.waitForSelector('[data-checkin] .ci-toggle');
+  await page.waitForSelector('[data-hero] .strip-dot');
+  const total = await page.locator('[data-checkin] .ci-q').count();
+  // Frage über den Dialog mit einer Vorlage ergänzen
+  await page.locator('[data-questions] [data-add-question]').click();
+  await page.locator('dialog[open] [data-template]').first().click();
+  await page.waitForFunction((n) => document.querySelectorAll('[data-checkin] .ci-q').length === n + 1, total);
+  await page.locator('.ci-q[data-type="yes_no"] [data-answer="1"]').first().click();
+  await page.locator('.ci-range').first().focus();
+  await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(() => document.querySelector('[data-progress-text]')?.textContent.startsWith('2 von'));
+  await page.waitForTimeout(500);
+  await go('/insights');
+  await page.waitForFunction(() => document.querySelector('[data-progress-text]')?.textContent.startsWith('2 von'));
+  if (await page.locator('.ci-toggle[data-value="yes"]').count() !== 1) throw new Error('Ja-Antwort nicht gespeichert');
+  await shot('10c-insights');
+});
+
+await step('Connect: Einladungslink mit QR-Code, Wetter-Widget oben', async () => {
+  await go('/connect');
+  await page.waitForSelector('[data-invite]');
+  await page.locator('[data-invite]').first().click();
+  await page.waitForSelector('dialog[open] [data-invite-url]');
+  const url = await page.inputValue('dialog[open] [data-invite-url]');
+  if (!/#\/connect\?code=[A-Za-z0-9_-]{12}$/.test(url)) throw new Error(`Einladungslink unerwartet: ${url}`);
+  if (!(await page.locator('dialog[open] svg.qr').count())) throw new Error('QR-Code fehlt');
+  await page.locator('dialog[open] [data-revoke-invite]').click();
+  await page.waitForTimeout(300);
+  await page.waitForSelector('.topbar [data-weather]', { state: 'attached' });
+  await shot('10d-connect');
+});
+
+await step('Kalender verbinden: .ics hochladen, Sporttermin erkannt', async () => {
+  await go('/profile?section=calendar');
+  await page.waitForSelector('[data-calendar-import] [data-cal-file]', { state: 'attached' });
+  const d = new Date(Date.now() + 2 * 86400000);
+  const day = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+  const ics = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:s\r\nSUMMARY:Fußballtraining\r\nDTSTART:${day}T190000\r\nDTEND:${day}T203000\r\nRRULE:FREQ=WEEKLY;COUNT=4\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`;
+  await page.setInputFiles('[data-cal-file]', { name: 'smoke.ics', mimeType: 'text/calendar', buffer: Buffer.from(ics) });
+  await page.waitForSelector('[data-calendar-import] .cal-sources');
+  if (!(await page.locator('[data-calendar-import]').innerText()).includes('Fußballtraining')) throw new Error('Sporttermin nicht erkannt');
+  await shot('10e-kalender');
+});
+
 await step('Kühlschrank: Zutaten wählen, Rezepte nach offenen Nährwerten, ins Tagebuch', async () => {
   await go('/nutrition?tab=kuehlschrank');
   await page.waitForSelector('[data-fridge-toggle="haehnchenbrust"]');

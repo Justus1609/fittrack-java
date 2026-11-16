@@ -69,6 +69,7 @@ Einstellungen stehen in `~/.fittrack/fittrack.properties` (Zeilen `SCHLÜSSEL=We
 | `ANTHROPIC_API_KEY` | – | Claude API aktivieren (Key aus platform.claude.com) |
 | `AI_MODEL` | `claude-sonnet-5` | Modell |
 | `AI_EFFORT` | `medium` | `low`, `medium`, `high`, `xhigh`, `max` |
+| `AI_FOOD_MODEL` | `claude-haiku-5-5` | Modell für Essen per Telegram (Foto oder Text ins Tagebuch) |
 | `AI_MONTHLY_TOKEN_LIMIT` | `300000` | Tokens pro Nutzer und Monat (Admin kann pro Nutzer abweichen) |
 | `AI_GLOBAL_MONTHLY_TOKEN_LIMIT` | `3000000` | Tokens aller Nutzer pro Monat |
 | `AI_DAILY_LIMIT` | `20` | Plan-Generierungen pro Nutzer und Tag |
@@ -160,6 +161,107 @@ in `frontend/js/ui/avatar.js`; `AvatarCatalogTest` hält beide zusammen. Die Dem
 (der Demo-Nutzer mit Cap und Sonnenbrille aus seinen Serien, der Admin mit Krone).
 
 ---
+
+## Insights: Tages-Check-in und Zusammenhänge
+
+Unter *Insights* beantwortet jeder Nutzer abends ein paar eigene Fragen – **Ja/Nein** (z. B. „Hast du heute Koffein
+getrunken?“) oder als **Skala** mit Regler (z. B. „Wie viel Stress hattest du heute?“, 1–10). Zehn Vorlagen stehen bereit,
+eigene Fragen sind möglich (höchstens 20, pausierbar). Antworten werden sofort gespeichert und lassen sich bis zu
+14 Tage rückwirkend nachtragen.
+
+FitTrack vergleicht für jede Frage die Tage mit „Ja“ (bzw. hohem Skalenwert) mit den übrigen Tagen:
+Erholung (Energielevel am Morgen), Schlaf, HRV und Ruhepuls **am nächsten Morgen**, dazu jede Skalenfrage am selben Tag.
+Ein Fund lautet dann z. B. *„Wenn du Alkohol getrunken hast, bist du am nächsten Morgen im Schnitt 23 % weniger erholt
+als an Tagen ohne Alkohol (Energielevel 71 statt 92, 40 Tage).“*
+
+- **Statistik:** Permutationstest (2.000 Mischungen, zweiseitig) je Vergleich, Benjamini-Hochberg-Korrektur über alle
+  Vergleiche (q ≤ 0,1), Effekt mindestens 0,3 Standardabweichungen (Cohens d). Ab 14 Tagen je Frage, mindestens 5 Tage je Gruppe.
+  Code: `PatternFinder` (Statistik) und `InsightService` (Daten, Texte).
+- **Darstellung:** Der stärkste Fund als Punktdiagramm (jeder Tag ein Punkt), weitere Funde als Karten, je Frage der Stand
+  („noch 4 Tage“, „kein klarer Zusammenhang“). Die bisherigen Zusammenhänge aus den Körperdaten stehen ebenfalls hier.
+- **Dashboard:** Widget *Tages-Check-in* (beantwortet heute, stärkster Fund).
+- **Datenschutz:** Fragen und Antworten liegen verschlüsselt (`checkin_questions`, `checkin_answers`) und sind im Datenexport enthalten.
+
+- **Telegram:** Mit `/checkin` oder der Erinnerung am Abend (Profil → Telegram, Standard 21:30) fragt der Bot
+  Frage für Frage in einer einzigen Nachricht, die weiterblättert. Geantwortet wird per Knopf: Ja/Nein oder die Zahlen
+  der Skala, dazu „Überspringen“ und „Zurück“. Was in der App schon beantwortet ist, fragt er nicht noch einmal; am Ende
+  kommt eine Zusammenfassung mit einem Muster. Antworten bis 4 Uhr nachts zählen zum Vortag. `/stop` schaltet auch die
+  Erinnerung aus.
+
+Beispieldaten (6 Fragen, 6 Wochen Antworten bis gestern; heute bleibt offen) für ein bestehendes Konto:
+
+```bash
+./mvnw -q compile exec:java -Dexec.mainClass=de.fittrack.cli.SeedInsights -Dexec.args="--admin"        # erstes Admin-Konto
+./mvnw -q compile exec:java -Dexec.mainClass=de.fittrack.cli.SeedInsights -Dexec.args="deine@email.de"
+```
+
+Hat das Konto schon Schlaf-, HRV- oder Pulswerte, passen sich die Antworten an diese Werte an (Messwerte bleiben unverändert).
+Fehlen sie, werden sie aus den Antworten abgeleitet und als „Apple Health“ eingetragen. „Beispieldaten laden“ im Profil und
+`SeedDemo` legen den Check-in ebenfalls mit an.
+
+## Kalender verbinden (Termine lesen)
+
+Neben dem Kalender-Abo (Trainingsplan → Kalender) geht es auch andersherum: Unter *Profil → Kalender verbinden* liest
+FitTrack den eigenen Kalender – über den geheimen iCal-Link von Google („Privatadresse im iCal-Format“), Apple/iCloud
+(„Öffentlicher Kalender“) oder Outlook („Kalender veröffentlichen“) oder eine hochgeladene `.ics`-Datei (bis zu fünf Kalender).
+
+- **Sporttermine** wie „Fußballtraining“, „Yoga“ oder „Lauftreff“ erkennt FitTrack am Titel; sie zählen als Training.
+  Alle anderen Termine gelten als belegt (mit 15 Minuten Puffer); ganztägige nur, wenn sie nach Abwesenheit klingen
+  (Dienstreise, Urlaub zählt nicht, Krank, Messe …). Trainingszeiten stellt jeder selbst ein (Standard 06:00–21:30).
+- **Neue Trainingspläne:** Die KI bekommt die festen Sporttermine und meist vollen Wochentage im Prompt; danach legt FitTrack
+  jede Einheit in ein freies Fenster (werktags ab 17 Uhr, am Wochenende ab 9 Uhr) und verschiebt, was nicht passt.
+  Der Plan-Generator zeigt, welche Tage laut Kalender meist frei sind („Freie Tage übernehmen“).
+- **Bestehende Pläne:** *Kalender abgleichen* auf der Planseite – mit Vorschau. Harte Einheiten kommen nicht auf Tage mit
+  Sportterminen oder direkt danach; gibt es keinen Ausweichtag, entfällt die Einheit, weil der Termin als Training zählt.
+- **Connect:** Terminvorschläge berücksichtigen den eigenen Kalender und – wenn der Freund seinen Plan teilt – auch seinen
+  (nur frei/belegt) und schlagen eine Uhrzeit vor, zu der beide frei sind.
+- **Datenschutz und Sicherheit:** Link bzw. Datei liegen verschlüsselt in der Datenbank, Termine nur 30 Minuten im
+  Arbeitsspeicher. Abgerufen wird nur über http(s), höchstens 2 MB und nie ins lokale Netz (Schutz vor SSRF;
+  `CALENDAR_ALLOW_PRIVATE=true` erlaubt es für eigene Kalenderserver).
+
+## Wetter-Widget
+
+Oben in der App steht das Wetter am eigenen Trainingsort: Symbol, Gradzahl und Ort. Ein Klick öffnet die Vorhersage
+– jetzt (mit gefühlter Temperatur und Wind), alle drei Stunden bis morgen und sieben Tage mit Temperaturspanne und
+Bewertung fürs Laufen draußen (gut, machbar, eher drinnen). Ohne gespeicherten Ort gibt es dort eine Ortssuche; der Ort
+ist derselbe wie für die Wetterprüfung der Trainingspläne. Daten von Open-Meteo (`GET /api/weather/now`, 15 Minuten
+zwischengespeichert); `WEATHER_ENABLED=false` blendet das Widget aus.
+
+## Connect: mit Freunden trainieren
+
+- **Verbinden** per Einladungslink oder QR-Code (*Connect → Freund einladen*). Der Link gilt 7 Tage und für eine Person;
+  gespeichert ist nur sein HMAC. Eine Suche nach Namen oder E-Mail-Adressen gibt es bewusst nicht.
+- **Freigaben** legt jeder für jede Person selbst fest: Trainings & Serie, Trainingsplan (Standard), Energielevel,
+  Körperwerte, Ernährung. Nicht Freigegebenes verlässt den Server nicht; Notizen und Beschreibungen bleiben immer privat.
+  Ein Profilfoto sehen Freunde nicht (dann erscheinen die Initialen).
+- **Gemeinsam trainieren:** FitTrack schlägt Tage der nächsten zwei Wochen vor – frei bei beiden (den Plan des Freundes nur,
+  wenn er ihn teilt), am besten mit derselben geplanten Sportart, bei Sport draußen mit dem Wetter am eigenen Ort.
+  Nach der Zusage steht die Einheit bei beiden im Plan *Gemeinsame Trainings*, mit Uhrzeit auch im Kalender-Abo.
+  Absagen entfernt sie bei beiden wieder.
+- **Telegram:** Wer Telegram verbunden hat, bekommt Einladungen mit den Knöpfen *Zusagen*/*Absagen* und erfährt,
+  wenn jemand zusagt, absagt oder eine Einladung zum Verbinden annimmt.
+- Auf dem Handy erreicht man Connect über das Dashboard-Widget *Gemeinsam trainieren* (die Leiste unten ist voll).
+
+## Favoriten und Essen per Telegram
+
+**Favoriten:** Lebensmittel (mit üblicher Menge) und ganze Mahlzeiten lassen sich mit dem Stern merken – bei der Suche,
+an jeder Mahlzeit im Tagebuch und an den Gerichten im Essensplan. Im Tagebuch stehen sie als Karte *Favoriten*; ein Tipp
+trägt sie ein (Lieblingsgerichte in ihre Mahlzeit, Lebensmittel passend zur Uhrzeit).
+
+Im Essensplan baut FitTrack sie mit Abwechslung ein (Schalter *Favoriten einbauen*, `FavoriteService`):
+- Pro Woche etwa die Hälfte der Lieblingsgerichte (mindestens eins, höchstens vier) – die, die am längsten nicht im Plan waren.
+- Der Starttag rückt jede Woche weiter, die Gerichte wandern über die Woche. Portionen werden auf die Kalorien der Mahlzeit skaliert.
+- Die KI bekommt die Lieblingslebensmittel als Wunsch („über die Woche verteilt, nicht in jede Mahlzeit“) und die Gerichte
+  der Vorwoche, die sie nicht wiederholen soll. Ohne KI setzt der Vorlagen-Generator die Lieblingsgerichte ein.
+
+**Essen per Telegram:** Ein Foto vom Teller oder ein Text („2 Brötchen mit Käse und ein Kaffee“) an den Bot landet direkt
+im Ernährungstagebuch. Die Antwort zeigt, was eingetragen wurde und wie viele kcal heute noch offen sind, mit Knöpfen
+für *Rückgängig*, eine andere Mahlzeit und *Als Favorit*.
+- Erkannt wird mit **Claude Haiku 5.5** (`AI_FOOD_MODEL`, Standard `claude-haiku-5-5`, geringer Aufwand); die Nährwerte rechnet
+  der Server. Die Tokens zählen zum Monatslimit des Nutzers (Admin-Bereich: „Essen per Telegram“).
+- Fragen und Grüße gehen weiter an den Coach. Haiku prüft nur Texte mit Anzeichen für Essen; `/essen …` erzwingt das Eintragen.
+- Fotos brauchen KI-Freigabe und API-Key und werden nicht gespeichert. Ohne KI trägt der Stichwort-Abgleich Texte ein.
+- Mahlzeit: aus dem Text („zum Frühstück“), sonst nach Uhrzeit. Bis 4 Uhr nachts zählt der Vortag.
 
 ## Krafttraining, Trinken und Rezepte aus dem Kühlschrank
 

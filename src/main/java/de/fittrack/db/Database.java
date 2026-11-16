@@ -173,6 +173,9 @@ public final class Database {
         ensureColumn("users", "totp_enabled", "INTEGER NOT NULL DEFAULT 0");
         ensureColumn("sessions", "device", "TEXT");
         ensureColumn("sessions", "last_used_at", "TEXT");
+        // Erweiterung Insights: Erinnerung an den Tages-Check-in per Telegram
+        ensureColumn("telegram_settings", "checkin_enabled", "INTEGER NOT NULL DEFAULT 0");
+        ensureColumn("telegram_settings", "checkin_time", "TEXT NOT NULL DEFAULT '21:30'");
         exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_calendar ON users(calendar_token_hash) WHERE calendar_token_hash IS NOT NULL");
     }
 

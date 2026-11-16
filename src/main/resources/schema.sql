@@ -226,6 +226,8 @@ CREATE TABLE IF NOT EXISTS telegram_settings (
   link_code_hash  TEXT,                       -- HMAC des Verbindungscodes (der Code selbst steht nur im Link)
   link_expires_at TEXT,
   last_error      TEXT,                       -- letzte Ablehnung durch Telegram, z. B. Bot blockiert
+  checkin_enabled INTEGER NOT NULL DEFAULT 0, -- abends an den Tages-Check-in (Insights) erinnern
+  checkin_time    TEXT NOT NULL DEFAULT '21:30', -- Uhrzeit der Erinnerung (HH:MM)
   updated_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE INDEX IF NOT EXISTS idx_telegram_chat ON telegram_settings(chat_hash);
@@ -234,7 +236,7 @@ CREATE INDEX IF NOT EXISTS idx_telegram_chat ON telegram_settings(chat_hash);
 CREATE TABLE IF NOT EXISTS telegram_deliveries (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   date    TEXT NOT NULL,                      -- JJJJ-MM-TT
-  meal    TEXT NOT NULL,                      -- breakfast, lunch, dinner, snack oder notice (Hinweis: kein Essensplan)
+  meal    TEXT NOT NULL,                      -- breakfast, lunch, dinner, snack, notice (Hinweis: kein Essensplan) oder checkin (Erinnerung)
   sent_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   PRIMARY KEY (user_id, date, meal)
 );
@@ -250,3 +252,102 @@ CREATE TABLE IF NOT EXISTS drink_log (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE INDEX IF NOT EXISTS idx_drink_log_user_date ON drink_log(user_id, date);
+
+-- ---------------------------------------------------------------------
+-- Insights: eigene Tagesfragen (Ja/Nein oder Skala) und die Antworten
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS checkin_questions (
+  id         INTEGER PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  position   INTEGER NOT NULL DEFAULT 0,   -- Reihenfolge im Fragebogen
+  active     INTEGER NOT NULL DEFAULT 1,   -- 0 = pausiert (Antworten bleiben für die Auswertung erhalten)
+  data_enc   TEXT NOT NULL,                -- Frage, Kurzname, Typ, Skala, Vorlage (verschlüsselt)
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS idx_checkin_questions_user ON checkin_questions(user_id, position);
+
+-- Eine Antwort pro Frage und Tag
+CREATE TABLE IF NOT EXISTS checkin_answers (
+  user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  question_id INTEGER NOT NULL REFERENCES checkin_questions(id) ON DELETE CASCADE,
+  date        TEXT NOT NULL,               -- JJJJ-MM-TT: der Tag, auf den sich die Antwort bezieht
+  value_enc   TEXT NOT NULL,               -- Antwort (Ja/Nein als 1/0 oder Skalenwert), verschlüsselt
+  updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  PRIMARY KEY (user_id, question_id, date)
+);
+CREATE INDEX IF NOT EXISTS idx_checkin_answers_user_date ON checkin_answers(user_id, date);
+
+-- ---------------------------------------------------------------------
+-- Favoriten: Lebensmittel und ganze Mahlzeiten, die der Nutzer gern isst
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS food_favorites (
+  id         INTEGER PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind       TEXT NOT NULL,                -- food (ein Lebensmittel mit üblicher Menge) | meal (Gericht aus mehreren Zutaten)
+  data_enc   TEXT NOT NULL,                -- Lebensmittel bzw. Titel, Mahlzeit und Zutaten (verschlüsselt)
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS idx_food_favorites_user ON food_favorites(user_id, kind);
+
+-- ---------------------------------------------------------------------
+-- Connect: Freunde, geteilte Daten und gemeinsame Trainings
+-- ---------------------------------------------------------------------
+-- Einladungslink (gilt 7 Tage und einmal). Gespeichert ist nur der HMAC des Codes.
+CREATE TABLE IF NOT EXISTS connect_invites (
+  code_hash  TEXT PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS idx_connect_invites_user ON connect_invites(user_id);
+
+-- Eine Verbindung zwischen zwei Nutzern (user_a ist immer die kleinere ID). share_a: was A mit B teilt.
+CREATE TABLE IF NOT EXISTS friendships (
+  id         INTEGER PRIMARY KEY,
+  user_a     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_b     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  share_a    TEXT NOT NULL,                -- JSON-Liste der Bereiche, z. B. ["activity","plan"] (keine Gesundheitswerte)
+  share_b    TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  UNIQUE (user_a, user_b)
+);
+CREATE INDEX IF NOT EXISTS idx_friendships_b ON friendships(user_b);
+
+-- Gemeinsame Trainings: Einladung von creator an partner; nach der Zusage steht die Einheit bei beiden im Plan
+CREATE TABLE IF NOT EXISTS joint_sessions (
+  id                 INTEGER PRIMARY KEY,
+  creator_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  partner_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  date               TEXT NOT NULL,
+  status             TEXT NOT NULL DEFAULT 'pending', -- pending | accepted | declined | cancelled
+  data_enc           TEXT NOT NULL,                   -- Sportart, Uhrzeit, Dauer, Intensität, Titel, Treffpunkt, Notiz (verschlüsselt)
+  creator_session_id INTEGER,
+  partner_session_id INTEGER,
+  created_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS idx_joint_creator ON joint_sessions(creator_id, date);
+CREATE INDEX IF NOT EXISTS idx_joint_partner ON joint_sessions(partner_id, date);
+
+-- ---------------------------------------------------------------------
+-- Kalender-Import: eigene Kalender (Abo-Link oder hochgeladene .ics-Datei) lesen,
+-- um freie Zeiten zu finden und feste Termine (z. B. Fußballtraining) zu berücksichtigen
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS calendar_sources (
+  id           INTEGER PRIMARY KEY,
+  user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind         TEXT NOT NULL,                -- url | file
+  data_enc     TEXT NOT NULL,                -- Name und Adresse bzw. Inhalt der Datei (verschlüsselt)
+  last_sync_at TEXT,
+  last_error   TEXT,
+  created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS idx_calendar_sources_user ON calendar_sources(user_id);
+
+-- Wann trainiert werden kann (frühestens / spätestens), keine Gesundheitsdaten
+CREATE TABLE IF NOT EXISTS calendar_settings (
+  user_id      INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  window_start TEXT NOT NULL DEFAULT '06:00',
+  window_end   TEXT NOT NULL DEFAULT '21:30',
+  updated_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);

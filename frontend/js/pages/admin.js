@@ -18,7 +18,7 @@ const STATUS = {
   rejected: ['critical', 'Abgelehnt'],
   revoked: ['critical', 'Entzogen'],
 };
-const KIND_LABEL = { training_plan: 'Trainingspläne', meal_plan: 'Essenspläne', chat: 'KI-Coach', briefing: 'Kurzmeldung', food_parse: 'Freitext-Tagebuch', fridge: 'Kühlschrank-Rezepte', food_photo: 'Foto-Erkennung' };
+const KIND_LABEL = { training_plan: 'Trainingspläne', meal_plan: 'Essenspläne', chat: 'KI-Coach', briefing: 'Kurzmeldung', food_parse: 'Freitext-Tagebuch', fridge: 'Kühlschrank-Rezepte', food_photo: 'Foto-Erkennung', telegram_food: 'Essen per Telegram' };
 
 function uptime(seconds) {
   const d = Math.floor(seconds / 86400);
@@ -158,7 +158,7 @@ export async function adminPage() {
       <section class="section">
         <div class="section-title">
           <h2>Alle Nutzer</h2>
-          <div class="segmented" role="group" aria-label="Filter">${FILTERS.map((f) => html`<button type="button" data-filter="${f.key}" aria-pressed="${f.key === filter}">${f.label}</button>`)}</div>
+          <div class="segmented" role="group" aria-label="Filter">${FILTERS.map((f) => html`<button type="button" data-filter="${f.key}" aria-pressed="${String(f.key === filter)}">${f.label}</button>`)}</div>
         </div>
         <div class="card card-flush"><div class="table-wrap"><table class="table">
           <thead><tr><th>Name</th><th>E-Mail</th><th>Registriert</th><th>KI-Status</th><th>Tokens diesen Monat</th><th>Eigenes Limit</th><th><span class="visually-hidden">Aktionen</span></th></tr></thead>
