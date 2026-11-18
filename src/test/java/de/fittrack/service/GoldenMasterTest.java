@@ -57,6 +57,8 @@ class GoldenMasterTest {
         int checked = 0;
         List<String> mismatches = new ArrayList<>();
         for (String goal : Constants.keys(Constants.TRAINING_GOALS)) {
+            // „Individuell“ gibt es nur in der Java-Fassung, also ohne Referenz aus dem Original (eigener Test: MixPlanTest)
+            if (Constants.TRAINING_GOALS.get(goal).get("family").asText().equals("mix")) continue;
             for (String level : Constants.keys(Constants.LEVELS)) {
                 for (int n = 3; n <= 6; n++) {
                     List<Integer> days = TrainingGenerator.DEFAULT_DAYS.get(n);

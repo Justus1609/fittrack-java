@@ -38,10 +38,14 @@ public final class TrainingService {
 
     /** Eingaben für die Plan-Generierung (bereits geprüft). */
     public record GenerateInput(String goal, String level, String startDate, String eventDate, Integer weeks, List<Integer> days,
-                                String environment) {
+                                String environment, PlanProvider.Mix mix) {
         /** Ohne Angabe zum Trainingsort (kein Wetter). */
         public GenerateInput(String goal, String level, String startDate, String eventDate, Integer weeks, List<Integer> days) {
-            this(goal, level, startDate, eventDate, weeks, days, null);
+            this(goal, level, startDate, eventDate, weeks, days, null, null);
+        }
+
+        public GenerateInput(String goal, String level, String startDate, String eventDate, Integer weeks, List<Integer> days, String environment) {
+            this(goal, level, startDate, eventDate, weeks, days, environment, null);
         }
     }
 
@@ -135,6 +139,7 @@ public final class TrainingService {
         ObjectNode params = Json.obj("goal", input.goal(), "level", input.level(), "days", Json.arr(input.days()),
                 "startDate", input.startDate(), "weeks", range.weeks());
         if (environment != null) params.put("environment", environment);
+        if (input.mix() != null) params.set("mix", input.mix().json());
         ObjectNode data = Json.obj(
                 "title", produced.raw().get("title"),
                 "summary", produced.raw().get("summary"),
@@ -177,7 +182,7 @@ public final class TrainingService {
                                     boolean templateOnly, List<String> context, List<String> environment) throws Exception {
         User user = UserRepository.findById(userId);
         PlanProvider.TrainingInput params = new PlanProvider.TrainingInput(input.goal(), input.level(), input.startDate(),
-                range.eventDate(), range.weeks(), input.days(), range.planStart());
+                range.eventDate(), range.weeks(), input.days(), range.planStart(), input.mix());
         PlanProvider provider = templateOnly ? TemplateProvider.INSTANCE : AiProviders.providerFor(user);
         ObjectNode raw = null;
         ObjectNode validation = null;
@@ -201,15 +206,19 @@ public final class TrainingService {
                     options.maxTokens = Math.min(limit, AiAccess.remainingTokens(user));
                     raw = provider.generateTrainingPlan(params, options);
                     validation = Validators.validateTrainingPlan(raw, range.weeks(), input.days());
-                    if (!validation.get("valid").asBoolean() && AiAccess.remainingTokens(user) >= minimum) {
+                    List<String> mixProblems = mixProblems(raw, input.mix());
+                    if ((!validation.get("valid").asBoolean() || !mixProblems.isEmpty()) && AiAccess.remainingTokens(user) >= minimum) {
                         onProgress.accept(progress("Sicherheitsprüfung nicht bestanden – die KI korrigiert den Plan …", 0.05));
                         PlanProvider.Options retry = options.copy();
-                        retry.feedback = failedProblems(validation);
+                        List<String> feedback = new ArrayList<>(failedProblems(validation));
+                        feedback.addAll(mixProblems);
+                        retry.feedback = feedback;
                         retry.maxTokens = Math.min(limit, AiAccess.remainingTokens(user));
                         raw = provider.generateTrainingPlan(params, retry);
                         validation = Validators.validateTrainingPlan(raw, range.weeks(), input.days());
+                        mixProblems = mixProblems(raw, input.mix());
                     }
-                    if (!validation.get("valid").asBoolean()) {
+                    if (!validation.get("valid").asBoolean() || !mixProblems.isEmpty()) {
                         fallbackReason = "Der KI-Plan hat die Sicherheitsprüfung auch nach einer Korrektur nicht bestanden.";
                     }
                 }
@@ -234,6 +243,21 @@ public final class TrainingService {
             throw new HttpError(422, "Der generierte Plan hat die Sicherheitsprüfung nicht bestanden.", validation.get("checks"));
         }
         return new Produced(raw, validation, provider, fallbackReason);
+    }
+
+    /** Individueller Plan: Sportarten, die nicht gewählt wurden (als Rückmeldung für die KI). */
+    static List<String> mixProblems(ObjectNode raw, PlanProvider.Mix mix) {
+        if (mix == null || raw == null) return List.of();
+        java.util.Set<String> allowed = mix.allowed();
+        java.util.Set<String> wrong = new java.util.TreeSet<>();
+        for (JsonNode w : Json.arrOrEmpty(raw, "weeks")) {
+            for (JsonNode s : Json.arrOrEmpty(w, "sessions")) {
+                String sport = Json.str(s, "sport");
+                if (sport != null && !allowed.contains(sport)) wrong.add(sport);
+            }
+        }
+        if (wrong.isEmpty()) return List.of();
+        return List.of("Nur diese Sportarten verwenden: " + String.join(", ", allowed) + " (nicht: " + String.join(", ", wrong) + ").");
     }
 
     /** Einheiten mit Datum, Woche, Phase und Kalorienschätzung; weekOffset verschiebt die Wochennummern (Neuplanung). */
@@ -338,7 +362,7 @@ public final class TrainingService {
             context.add("Wegen der Ausfälle eine Stufe leichter geplant (" + Constants.LEVELS.get(level).asText() + ").");
         }
         GenerateInput adjusted = new GenerateInput(input.goal(), level, range.planStart(), input.eventDate(), input.weeks(), input.days(),
-                input.environment());
+                input.environment(), input.mix());
         onProgress.accept(progress("Bisherigen Verlauf auswerten …", 0.01));
         ArrayNode climate = plan.path("weather").get("climate") instanceof ArrayNode c ? c : null;
         Produced produced = produce(userId, adjusted, range, onProgress, signal, false, context,
@@ -393,7 +417,8 @@ public final class TrainingService {
         } else if (event.compareTo(today) < 0) {
             throw HttpError.badRequest("Der Wettkampf liegt in der Vergangenheit.");
         }
-        return new GenerateInput(Json.str(params, "goal"), Json.str(params, "level"), start, event, weeks, days, Json.str(params, "environment"));
+        return new GenerateInput(Json.str(params, "goal"), Json.str(params, "level"), start, event, weeks, days, Json.str(params, "environment"),
+                PlanProvider.Mix.fromJson(params.get("mix")));
     }
 
     private static PlanRange resolveReplanRange(ObjectNode plan, GenerateInput input) {

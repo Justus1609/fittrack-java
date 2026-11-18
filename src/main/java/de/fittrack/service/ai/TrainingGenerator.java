@@ -561,6 +561,98 @@ public final class TrainingGenerator {
         return sessions;
     }
 
+    // ------------------------------------------------------------------ Individuell (eigene Kombination)
+
+    private static final Map<String, String> MIX_NAMES = Map.of("strength", "Kraft", "run", "Laufen", "bike", "Rad", "swim", "Schwimmen",
+            "walk", "Gehen", "mobility", "Mobilität");
+
+    /** „Individuell: Kraft, Laufen & Rad“ */
+    static String mixTitle(PlanProvider.Mix mix) {
+        List<String> names = new ArrayList<>();
+        if (mix != null) {
+            for (String s : PlanProvider.Mix.ORDER) if (mix.sports().contains(s)) names.add(MIX_NAMES.get(s));
+            if (mix.other() != null) names.add(mix.other());
+        }
+        if (names.isEmpty()) return "Individuell";
+        if (names.size() == 1) return "Individuell: " + names.get(0);
+        return "Individuell: " + String.join(", ", names.subList(0, names.size() - 1)) + " & " + names.get(names.size() - 1);
+    }
+
+    private static ObjectNode walkSession(double min, boolean isLong) {
+        return Json.obj("sport", "walk", "type", isLong ? "long" : "easy", "title", isLong ? "Lange Wanderung / Walking" : "Zügiges Gehen",
+                "durationMin", min, "distanceKm", round1(min / 11), "intensity", "locker", "key", isLong, "isLong", isLong,
+                "description", "Zügig gehen, so dass du dich noch unterhalten kannst – schont die Gelenke.",
+                "steps", steps(step("Locker einlaufen", 5, "Z1"), step("Zügig gehen", min - 10, "Z2"), step("Ausgehen", 5, "Z1")));
+    }
+
+    private static ObjectNode otherSession(String name, double min) {
+        return Json.obj("sport", "other", "type", "custom", "title", name, "durationMin", min, "distanceKm", null, "intensity", "mittel",
+                "key", false, "description", "Dein Wunschtraining – Inhalt und Tempo nach Gefühl.", "steps", Json.arr());
+    }
+
+    /**
+     * Woche aus frei gewählten Sportarten: Die Trainingstage werden reihum verteilt (Kraft, Laufen, Rad, Schwimmen, Gehen,
+     * Mobilität, eigene Sportart). Kommt eine Ausdauersportart mehrmals vor, ist eine Einheit in Aufbauwochen eine
+     * Qualitätseinheit; die häufigste Ausdauersportart bekommt die lange Einheit am letzten Trainingstag.
+     */
+    static List<ObjectNode> mixWeek(Ctx ctx, List<Integer> days, PlanProvider.Mix mix) {
+        List<String> sports = new ArrayList<>();
+        if (mix != null) for (String s : PlanProvider.Mix.ORDER) if (mix.sports().contains(s)) sports.add(s);
+        if (mix != null && mix.other() != null) sports.add("other");
+        if (sports.isEmpty()) sports.add("run");
+        // Mobilität und eigene Sportart höchstens einmal pro Woche, solange es andere gibt
+        List<String> repeatable = new ArrayList<>();
+        for (String s : sports) if (!s.equals("mobility") && !s.equals("other")) repeatable.add(s);
+        if (repeatable.isEmpty()) repeatable = sports;
+        List<String> slots = new ArrayList<>(sports.subList(0, Math.min(sports.size(), days.size())));
+        for (int i = 0; slots.size() < days.size(); i++) slots.add(repeatable.get(i % repeatable.size()));
+
+        double base = Map.of("beginner", 30.0, "intermediate", 40.0, "advanced", 50.0).get(ctx.level());
+        double growth = Math.min(1.5, Math.pow(1.05, ctx.buildIndex()));
+        double min = round5(base * growth * (ctx.kind().equals("recovery") ? 0.7 : 1));
+        boolean build = ctx.kind().equals("build");
+
+        // Lange Einheit: häufigste Ausdauersportart (bei Gleichstand die zuerst gewählte)
+        String longSport = null;
+        int best = 0;
+        for (String s : List.of("run", "bike", "swim", "walk")) {
+            int count = java.util.Collections.frequency(slots, s);
+            if (count > best) {
+                best = count;
+                longSport = s;
+            }
+        }
+        int longIndex = longSport == null || days.size() < 3 ? -1 : slots.lastIndexOf(longSport);
+
+        Map<String, Integer> seen = new java.util.HashMap<>();
+        List<ObjectNode> out = new ArrayList<>();
+        for (int i = 0; i < slots.size(); i++) {
+            String s = slots.get(i);
+            int n = seen.merge(s, 1, Integer::sum);
+            boolean isLong = i == longIndex;
+            boolean quality = build && n == 2 && !isLong;
+            ObjectNode session = switch (s) {
+                case "strength" -> strengthSession(n % 2 == 1 ? "Ganzkörper A" : "Ganzkörper B", ctx);
+                case "run" -> isLong ? longRun(round5(clamp(min * 1.5, 40, 120)), ctx)
+                        : quality ? qualityRun(round5(clamp(min, 30, 60)), ctx, ctx.weekIndex() % 2)
+                        : easyRun(round5(clamp(min, 20, 60)), ctx, false, "Ausdauerlauf");
+                case "bike" -> bikeSession(round5(clamp(min * (isLong ? 2.2 : 1.4), 30, isLong ? 180 : 90)), ctx, quality, isLong);
+                case "swim" -> swimSession(round5(clamp(min * (isLong ? 1.3 : 1), 20, 75)), ctx, quality);
+                case "walk" -> walkSession(round5(clamp(min * (isLong ? 2 : 1.3), 30, 150)), isLong);
+                case "mobility" -> mobilitySession();
+                default -> otherSession(mix != null && mix.other() != null ? mix.other() : "Training", round5(clamp(min * 1.4, 45, 90)));
+            };
+            if (isLong) {
+                session.put("isLong", true);
+                session.put("key", true);
+            } else {
+                session.put("isLong", false);
+            }
+            out.add(session);
+        }
+        return out;
+    }
+
     private static List<ObjectNode> strengthWeek(Ctx ctx, List<Integer> days) {
         int d = days.size();
         List<String> plan = switch (d) {
@@ -844,6 +936,12 @@ public final class TrainingGenerator {
      */
     public static ObjectNode generateTrainingPlan(String goal, String level, String startDate, String eventDate, Integer weeks,
                                                   List<Integer> inputDays) {
+        return generateTrainingPlan(goal, level, startDate, eventDate, weeks, inputDays, null);
+    }
+
+    /** @param mix Sportarten für das Ziel „Individuell“ (sonst null) */
+    public static ObjectNode generateTrainingPlan(String goal, String level, String startDate, String eventDate, Integer weeks,
+                                                  List<Integer> inputDays, PlanProvider.Mix mix) {
         JsonNode goalDef = Constants.TRAINING_GOALS.get(goal);
         String family = goalDef.get("family").asText();
         List<Integer> days = new ArrayList<>(new LinkedHashSet<>(inputDays != null ? inputDays : DEFAULT_DAYS.get(4)));
@@ -872,6 +970,7 @@ public final class TrainingGenerator {
                 if (family.equals("run")) raw = runWeek(volumes[weekIndex], ctx, days);
                 else if (family.equals("tri")) raw = triWeek(volumes[weekIndex], ctx, days);
                 else if (family.equals("fitness")) raw = fitnessWeek(ctx, days);
+                else if (family.equals("mix")) raw = mixWeek(ctx, days, mix);
                 else raw = strengthWeek(ctx, days);
                 sessions = assignDays(raw, days);
             }
@@ -893,7 +992,7 @@ public final class TrainingGenerator {
         enforceRecovery(weekList);
 
         String levelLabel = Map.of("beginner", "Einsteiger", "intermediate", "Fortgeschrittene", "advanced", "Ambitionierte").get(level);
-        String label = goalDef.get("label").asText();
+        String label = family.equals("mix") ? mixTitle(mix) : goalDef.get("label").asText();
         return Json.obj(
                 "title", hasEvent ? label + " – " + totalWeeks + "-Wochen-Plan" : label + " – " + totalWeeks + " Wochen",
                 "summary", totalWeeks + " Wochen für " + levelLabel + " mit " + days.size() + " Trainingstagen pro Woche. "

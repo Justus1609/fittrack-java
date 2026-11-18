@@ -115,6 +115,7 @@ public class AppLifecycleListener implements ServletContextListener {
         UsdaProvider.shutdown();
         OpenFoodFactsProvider.shutdown();
         WeatherService.shutdown();
+        de.fittrack.service.CalendarImportService.shutdown();
         Database.close();
         ClassLoader own = Thread.currentThread().getContextClassLoader();
         for (Driver driver : Collections.list(DriverManager.getDrivers())) {

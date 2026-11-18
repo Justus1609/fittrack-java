@@ -292,6 +292,11 @@
       "label": "Kraftaufbau",
       "family": "strength",
       "defaultWeeks": 8
+    },
+    "mix": {
+      "label": "Individuell",
+      "family": "mix",
+      "defaultWeeks": 8
     }
   },
   "WEEKDAYS": [

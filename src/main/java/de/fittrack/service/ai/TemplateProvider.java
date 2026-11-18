@@ -47,7 +47,8 @@ public final class TemplateProvider implements PlanProvider {
     public ObjectNode generateTrainingPlan(TrainingInput input, Options options) {
         options.onProgress.accept(Json.obj("message", "Plan wird aus Trainingsvorlagen zusammengestellt …", "progress", 0.5));
         waitAWhile(options.signal);
-        return TrainingGenerator.generateTrainingPlan(input.goal(), input.level(), input.startDate(), input.eventDate(), input.weeks(), input.days());
+        return TrainingGenerator.generateTrainingPlan(input.goal(), input.level(), input.startDate(), input.eventDate(), input.weeks(), input.days(),
+                input.mix());
     }
 
     @Override

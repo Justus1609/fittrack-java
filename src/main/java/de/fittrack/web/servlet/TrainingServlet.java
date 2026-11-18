@@ -110,7 +110,21 @@ public class TrainingServlet extends ApiServlet {
         if (uniqueDays.size() < 3 || uniqueDays.size() > 6) {
             throw HttpError.badRequest("Bitte wähle 3 bis 6 Trainingstage (mindestens ein Ruhetag pro Woche).");
         }
-        TrainingService.GenerateInput input = new TrainingService.GenerateInput(goal, level, startDate, eventDate, weeks, uniqueDays, environment);
+        // Individuell: frei gewählte Sportarten, optional eine eigene Sportart und ein Wunsch für die KI
+        de.fittrack.service.ai.PlanProvider.Mix mix = null;
+        if ("mix".equals(Constants.TRAINING_GOALS.get(goal).get("family").asText())) {
+            List<String> sports = new ArrayList<>();
+            for (JsonNode sp : Validate.array(body.get("sports"), "Sportarten", 6, true)) {
+                String key = Validate.oneOf(sp, "Sportart", de.fittrack.service.ai.PlanProvider.Mix.ORDER);
+                if (!sports.contains(key)) sports.add(key);
+            }
+            String other = Validate.textOpt(body.get("other"), "Andere Sportart", 40);
+            String wish = Validate.textOpt(body.get("wish"), "Wunsch", 300);
+            if (sports.isEmpty() && other == null) throw HttpError.badRequest("Wähle mindestens eine Sportart für deinen individuellen Plan.");
+            if (sports.equals(List.of("mobility")) && other == null) throw HttpError.badRequest("Nur Mobilität ist kein Trainingsplan – wähle noch eine Sportart dazu.");
+            mix = new de.fittrack.service.ai.PlanProvider.Mix(sports, other, wish);
+        }
+        TrainingService.GenerateInput input = new TrainingService.GenerateInput(goal, level, startDate, eventDate, weeks, uniqueDays, environment, mix);
         TrainingService.resolvePlanRange(goal, startDate, eventDate, weeks); // Zeitraum-Fehler als normaler 400er, bevor der Stream startet
         AiAccess.checkDailyLimit(r.userId());
 

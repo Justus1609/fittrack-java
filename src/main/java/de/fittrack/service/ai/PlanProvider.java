@@ -28,7 +28,38 @@ public interface PlanProvider {
      * @param eventDate null ohne Wettkampf
      * @param planStart Montag, an dem Woche 1 beginnt
      */
-    record TrainingInput(String goal, String level, String startDate, String eventDate, int weeks, List<Integer> days, String planStart) {
+    record TrainingInput(String goal, String level, String startDate, String eventDate, int weeks, List<Integer> days, String planStart, Mix mix) {
+        public TrainingInput(String goal, String level, String startDate, String eventDate, int weeks, List<Integer> days, String planStart) {
+            this(goal, level, startDate, eventDate, weeks, days, planStart, null);
+        }
+    }
+
+    /**
+     * Individueller Plan (Ziel „mix“): gewählte Sportarten in fester Reihenfolge, optional eine andere Sportart mit Namen
+     * (z. B. „Klettern“) und ein freier Wunsch für die KI.
+     */
+    record Mix(List<String> sports, String other, String wish) {
+        /** Reihenfolge, in der die Sportarten auf die Woche verteilt werden. */
+        public static final List<String> ORDER = List.of("strength", "run", "bike", "swim", "walk", "mobility");
+
+        /** Erlaubte Sportarten im Plan (Mobilität ist immer erlaubt, „other“ nur mit Namen). */
+        public java.util.Set<String> allowed() {
+            java.util.Set<String> out = new java.util.LinkedHashSet<>(sports);
+            out.add("mobility");
+            if (other != null) out.add("other");
+            return out;
+        }
+
+        public com.fasterxml.jackson.databind.node.ObjectNode json() {
+            return de.fittrack.lib.Json.obj("sports", de.fittrack.lib.Json.arr(sports), "other", other, "wish", wish);
+        }
+
+        public static Mix fromJson(com.fasterxml.jackson.databind.JsonNode n) {
+            if (n == null || !n.isObject()) return null;
+            List<String> sports = new java.util.ArrayList<>();
+            for (com.fasterxml.jackson.databind.JsonNode s : de.fittrack.lib.Json.arrOrEmpty(n, "sports")) sports.add(s.asText());
+            return new Mix(sports, de.fittrack.lib.Json.str(n, "other"), de.fittrack.lib.Json.str(n, "wish"));
+        }
     }
 
     /** Vorgaben für einen Essensplan: Ziele je Tag [{ date, kcal, protein }]. */

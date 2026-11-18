@@ -83,6 +83,7 @@ export const TRAINING_GOALS = {
   tri_olympic: { label: 'Triathlon Olympisch (1,5 / 40 / 10 km)', family: 'tri', defaultWeeks: 16 },
   fitness: { label: 'Allgemeine Fitness', family: 'fitness', defaultWeeks: 8 },
   strength: { label: 'Kraftaufbau', family: 'strength', defaultWeeks: 8 },
+  mix: { label: 'Individuell', family: 'mix', defaultWeeks: 8 },
 };
 
 export const LEVELS = {

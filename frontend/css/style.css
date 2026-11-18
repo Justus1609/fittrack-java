@@ -2080,3 +2080,46 @@ dialog.modal::backdrop { transition: background-color 250ms ease-out; }
 .fit-move .fit-icon { color: var(--accent); }
 .fit-skip .fit-icon { color: var(--text-secondary); }
 .fit-conflict .fit-icon { color: var(--status-warning); }
+
+/* Insights: Musterkarten – Auslöser → Wirkung als Symbole, eine Kennzahl, kurzer Vergleich, Details zum Aufklappen */
+.pattern-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; align-items: start; }
+.pattern-card {
+  display: flex; flex-direction: column; gap: 12px; padding: 16px;
+  border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface-1);
+}
+.pattern-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.pattern-icons { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.pattern-icon { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: var(--surface-2); color: var(--text-secondary); }
+.pattern-md .pattern-icon { width: 40px; height: 40px; border-radius: 10px; }
+.pattern-md .pattern-icon .icon { width: 20px; height: 20px; }
+.pattern-md .pattern-arrow { width: 14px; height: 14px; }
+.pattern-arrow { color: var(--text-muted); width: 12px; height: 12px; }
+.pattern-good .pattern-icon:last-child { background: color-mix(in srgb, var(--status-good) 14%, transparent); color: var(--text-good); }
+.pattern-warning .pattern-icon:last-child { background: color-mix(in srgb, var(--status-warning) 18%, transparent); color: var(--text-primary); }
+.pattern-figure { display: flex; flex-direction: column; gap: 2px; }
+.pattern-value { font-size: 26px; font-weight: 500; letter-spacing: -0.02em; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.pattern-value .unit { font-size: 14px; font-weight: 400; color: var(--text-secondary); margin-left: 4px; letter-spacing: 0; }
+.pattern-details { margin: -4px 0 -4px -8px; }
+.pattern-details summary { list-style: none; width: max-content; color: var(--text-secondary); }
+.pattern-details summary::-webkit-details-marker { display: none; }
+.pattern-details summary .icon { transition: rotate var(--spring-dur) var(--spring); }
+.pattern-details[open] summary .icon { rotate: 180deg; }
+.pattern-details p, .pattern-details > div { margin-left: 8px; }
+.pattern-details p { margin-top: 8px; margin-bottom: 0; }
+
+/* Trainingsplan „Individuell“: Sportarten als Auswahl-Chips */
+.mix-sports { display: flex; flex-wrap: wrap; gap: 8px; }
+.mix-chip {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px;
+  border-radius: var(--radius-sm); border: 1px solid var(--border-strong); background: var(--surface-1);
+  font-size: 14px; font-weight: 500; cursor: pointer;
+  transition: background-color 150ms var(--ease), border-color 150ms var(--ease), color 150ms var(--ease), scale var(--spring-dur) var(--spring);
+}
+.mix-chip input { position: absolute; opacity: 0; pointer-events: none; }
+.mix-chip .icon { color: var(--text-secondary); }
+.mix-chip:hover { background: var(--surface-2); }
+.mix-chip:has(input:checked) { background: var(--brand); color: var(--on-brand); border-color: var(--brand-edge); }
+.mix-chip:has(input:checked) .icon { color: var(--on-brand); }
+.mix-chip:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.mix-chip:active { scale: 0.97; transition-duration: 100ms; transition-timing-function: ease-out; }
+@media (prefers-reduced-motion: reduce) { .mix-chip:active { scale: none; } }
