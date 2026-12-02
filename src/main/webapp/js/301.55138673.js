@@ -1,0 +1,55 @@
+"use strict";(self.webpackChunkfittrack_frontend=self.webpackChunkfittrack_frontend||[]).push([[301],{301(e,n,t){t.r(n),t.d(n,{openCalendarFit:()=>h,renderCalendarImport:()=>u,renderGeneratorHint:()=>b});var a=t(198),i=t(566),s=t(519),l=t(906),r=t(51),c=t(113),d=t(757);const o={google:{label:"Google",steps:["Google Kalender im Browser öffnen, oben rechts auf das Zahnrad → Einstellungen.","Links unter „Meine Kalender“ deinen Kalender wählen und zu „Kalender integrieren“ scrollen.","„Privatadresse im iCal-Format“ kopieren und hier einfügen."]},apple:{label:"Apple/iCloud",steps:["Auf icloud.com den Kalender öffnen und beim gewünschten Kalender auf das Teilen-Symbol tippen.","„Öffentlicher Kalender“ einschalten und den Link (webcal://…) kopieren.","Hier einfügen. Hinweis: Wer den Link kennt, kann den Kalender lesen – teile ihn sonst mit niemandem."]},outlook:{label:"Outlook",steps:["Outlook im Web öffnen → Einstellungen → Kalender → „Freigegebene Kalender“.","Unter „Kalender veröffentlichen“ den Kalender und „Kann alle Details anzeigen“ wählen, dann „Veröffentlichen“.","Den ICS-Link kopieren und hier einfügen."]}};async function u(e){let n,t="google",c=!1;const u=()=>{return(0,a.XX)(e,a.qy`
+    <div class="card-header"><div><h2>Kalender verbinden</h2>
+      <div class="sub">Freie Zeiten finden und feste Termine wie Fußballtraining im Trainingsplan berücksichtigen</div></div>${(0,r.Kk)("calendar")}</div>
+    ${n.sources.length&&!c?(i=n,a.qy`
+    <ul class="cal-sources">${i.sources.map(e=>a.qy`<li>
+      <span class="cal-source-icon">${(0,r.Kk)("file"===e.kind?"file":"calendar","icon icon-sm")}</span>
+      <span class="grow"><span class="strong">${e.name}</span><br>
+        ${e.lastError?a.qy`<span class="tiny text-critical">${e.lastError}</span>`:a.qy`<span class="tiny muted">${"file"===e.kind?"Hochgeladene Datei":(e=>{if(!e)return"noch nicht abgerufen";const n=Math.round((Date.now()-new Date(e).getTime())/6e4);return n<2?"gerade aktualisiert":n<60?`vor ${n} min aktualisiert`:`aktualisiert ${(0,s.Mi)(e.slice(0,10))}`})(e.lastSyncAt)}</span>`}</span>
+      <button type="button" class="btn btn-ghost btn-icon btn-sm" data-cal-remove="${e.id}" aria-label="${e.name} trennen">${(0,r.Kk)("trash","icon icon-sm")}</button></li>`)}</ul>
+    ${i.sources.length<i.maxSources?a.qy`<button type="button" class="btn btn-ghost btn-sm mt-8" data-cal-add>${(0,r.Kk)("plus","icon icon-sm")} Weiteren Kalender</button>`:""}
+
+    <form class="form-row mt-16" id="cal-window">
+      <div class="field"><label for="cal-from">Trainieren frühestens</label><input class="input" id="cal-from" type="time" name="start" value="${i.window.start}"></div>
+      <div class="field"><label for="cal-to">spätestens bis</label><input class="input" id="cal-to" type="time" name="end" value="${i.window.end}"></div>
+    </form>
+
+    ${i.sport?.length?a.qy`<h3 class="small muted mt-16" style="margin-bottom:8px">Erkannte Sporttermine – zählen als Training</h3>
+      <ul class="steps-list">${i.sport.map(e=>a.qy`<li><span>${e.weekdayLabel}${e.recurring?"s":""} ${e.start}–${e.end} · ${e.title}</span>
+        <span class="dur">${"other"===e.sport?"Sport":d.gu[e.sport]??"Sport"}</span></li>`)}</ul>`:""}
+    ${i.upcoming?.length?a.qy`<details class="mt-12 small"><summary class="muted" style="cursor:pointer">Termine der nächsten 7 Tage (${i.upcoming.length})</summary>
+      <ul class="steps-list mt-8">${i.upcoming.map(e=>a.qy`<li><span>${(0,s.dY)(e.date)} ${(0,s.xA)(e.date)} · ${e.title}</span>
+        <span class="dur">${e.allDay?"ganztägig":`${e.start}–${e.end}`}</span></li>`)}</ul></details>`:""}
+    <p class="tiny muted mt-12">Diese Woche hast du an ${i.freeDaysThisWeek??0} von 7 Tagen mindestens eine freie Stunde.
+      Neue Trainingspläne legt FitTrack automatisch in freie Zeiten; bestehende gleichst du auf der Planseite mit „Kalender abgleichen“ ab.</p>`):function(e){return a.qy`
+    <div class="segmented cal-guides" role="tablist" aria-label="Anleitung">${Object.entries(o).map(([n,t])=>a.qy`<button type="button" role="tab"
+      data-cal-guide="${n}" aria-selected="${String(n===e)}">${t.label}</button>`)}</div>
+    <ol class="howto mt-12">${o[e].steps.map(e=>a.qy`<li><span>${e}</span></li>`)}</ol>
+    <form class="form mt-16" id="cal-form">
+      <div class="field"><label for="cal-url">Kalender-Link (iCal)</label>
+        <input class="input" id="cal-url" name="url" type="url" inputmode="url" placeholder="https://… oder webcal://…" autocomplete="off" required></div>
+      <div data-error></div>
+      <div class="row wrap">
+        <button type="submit" class="btn btn-primary">${(0,r.Kk)("calendar","icon icon-sm")} Verbinden</button>
+        <label class="btn btn-ghost cal-file">${(0,r.Kk)("upload","icon icon-sm")} .ics-Datei hochladen<input type="file" accept=".ics,text/calendar" data-cal-file hidden></label>
+      </div>
+    </form>`}(t)}
+    ${c?a.qy`<button type="button" class="btn btn-ghost btn-sm mt-8" data-cal-cancel>Abbrechen</button>`:""}
+    <p class="tiny muted mt-12">Der Link ist geheim: Wer ihn kennt, sieht deine Termine. FitTrack speichert ihn verschlüsselt, liest die Termine nur zum
+      Planen und gibt sie an niemanden weiter – auch nicht an Freunde in Connect (die sehen höchstens „frei“ oder „belegt“).</p>`);var i};try{n=await(0,i.Jt)("/calendar-import")}catch(n){return void(0,a.XX)(e,a.qy`<p class="small muted">${n.message}</p>`)}u();const m=async(t,s)=>{await(0,l.S2)(s,async()=>{try{n=await(0,i.bE)("/calendar-import",t),c=!1,(0,l.oR)("Kalender verbunden.","success"),u()}catch(n){(0,l.KW)((0,a.$)("[data-error]",e),n)}})};e.addEventListener("submit",e=>{"cal-form"===e.target.id&&(e.preventDefault(),m({url:(0,a.Rc)(e.target).url},e.target.querySelector("[type=submit]")))}),e.addEventListener("change",async t=>{if(t.target.matches("[data-cal-file]")){const n=t.target.files[0];if(!n)return;if(n.size>2097152)return void(0,l.KW)((0,a.$)("[data-error]",e),new Error("Die Datei ist zu groß (höchstens 2 MB)."));m({ics:await n.text(),name:n.name.replace(/\.ics$/i,"")},t.target.closest("label"))}if(t.target.closest("#cal-window")){const t=(0,a.Rc)((0,a.$)("#cal-window",e));try{n=await(0,i.yJ)("/calendar-import/window",t),(0,l.oR)(`Trainingszeiten: ${t.start}–${t.end} Uhr.`,"success")}catch(e){(0,l.Kf)(e)}}}),e.addEventListener("click",async s=>{const r=s.target.closest("[data-cal-guide]");if(r){t=r.dataset.calGuide;const n=(0,a.$)("#cal-url",e)?.value;return u(),void(n&&((0,a.$)("#cal-url",e).value=n))}if(s.target.closest("[data-cal-add]"))return c=!0,void u();if(s.target.closest("[data-cal-cancel]"))return c=!1,void u();const d=s.target.closest("[data-cal-remove]");if(d){if(!await(0,l.ZD)({title:"Kalender trennen?",text:"FitTrack liest diesen Kalender dann nicht mehr. Bereits angepasste Pläne bleiben, wie sie sind.",confirmLabel:"Trennen",danger:!0}))return;try{n=await(0,i.yH)(`/calendar-import/${d.dataset.calRemove}`),u()}catch(e){(0,l.Kf)(e)}}})}const m={time:{icon:"clock",label:"Uhrzeit"},move:{icon:"arrow-right",label:"Verschoben"},skip:{icon:"x-circle",label:"Entfällt"},conflict:{icon:"alert-triangle",label:"Bitte prüfen"}};function p(e){const n=m[e.kind];let t;return t="time"===e.kind?`${(0,s.dY)(e.date)} ${(0,s.xA)(e.date)}: ${e.time} Uhr${e.from?` (vorher ${e.from})`:""}`:e.reason,a.qy`<li class="fit-row fit-${e.kind}"><span class="fit-icon">${(0,r.Kk)(n.icon,"icon icon-sm")}</span>
+    <span><span class="strong">${e.title}</span> <span class="tiny muted">${n.label}</span><br><span class="small">${t}</span></span></li>`}function h(e,n){const{dialog:t,body:s,close:r}=(0,l.qf)({title:"Mit Kalender abgleichen",subtitle:"Die nächsten vier Wochen: Uhrzeiten in freien Fenstern, Einheiten an vollen Tagen oder neben Sportterminen verschieben",content:(0,c.CI)("Liest deinen Kalender …",{size:"sm"}),actions:a.qy`<button type="button" class="btn" data-close>Abbrechen</button><button type="button" class="btn btn-primary" data-fit-apply disabled>Übernehmen</button>`,wide:!0}),d=t.querySelector("[data-fit-apply]");(0,i.bE)(`/calendar-import/fit/${e}`,{weeks:4}).then(e=>{const n=e.summary,t=e.changes.filter(e=>"time"!==e.kind),i=e.changes.filter(e=>"time"===e.kind);(0,a.XX)(s,a.qy`
+      <div class="row wrap" style="gap:24px;margin-bottom:12px">
+        <div><div class="stat-value">${n.moved}</div><div class="tiny muted">verschoben</div></div>
+        <div><div class="stat-value">${n.skipped}</div><div class="tiny muted">entfallen</div></div>
+        <div><div class="stat-value">${n.timed}</div><div class="tiny muted">mit Uhrzeit</div></div>
+        ${n.conflicts?a.qy`<div><div class="stat-value">${n.conflicts}</div><div class="tiny muted">zu prüfen</div></div>`:""}
+      </div>
+      ${e.sportEvents.length?a.qy`<p class="small muted">Sporttermine im Kalender: ${e.sportEvents.join(" · ")}</p>`:""}
+      ${e.changes.length?a.qy`<ul class="fit-list">${t.map(p)}${i.map(p)}</ul>`:a.qy`<p class="small">${(0,c.h5)("good","Alles passt")} Dein Plan passt schon zu deinem Kalender.</p>`}`),d.disabled=!e.changes.length}).catch(e=>{(0,a.XX)(s,a.qy`<div class="notice notice-warning">${(0,c.h5)("warning","Abgleich nicht möglich")}<p class="small muted">${e.message}</p>
+      ${400===e.status?a.qy`<a class="btn btn-sm mt-8" href="#/profile?section=calendar" data-close>Kalender verbinden</a>`:""}</div>`)}),d.addEventListener("click",async()=>{await(0,l.S2)(d,async()=>{try{const t=await(0,i.bE)(`/calendar-import/fit/${e}`,{weeks:4,apply:!0});(0,l.oR)(`Plan angepasst: ${t.summary.moved} verschoben, ${t.summary.skipped} entfallen, ${t.summary.timed} mit Uhrzeit.`,"success"),r(),n()}catch(e){(0,l.Kf)(e)}})})}async function b(e,{selectedCount:n,onApply:t}){let s;try{s=await(0,i.Jt)("/calendar-import/weekdays")}catch{return}if(!s.connected)return void(0,a.XX)(e,a.qy`<p class="tiny muted">${(0,r.Kk)("calendar","icon icon-sm")} Tipp: <a href="#/profile?section=calendar">Verbinde deinen Kalender</a>,
+      dann plant FitTrack um Termine wie Fußballtraining herum und legt jede Einheit in ein freies Zeitfenster.</p>`);const l=new Set(s.sport.map(e=>e.weekday)),c=s.days.filter(e=>!l.has(e.weekday)).sort((e,n)=>n.freeShare-e.freeShare),d=c.filter(e=>e.freeShare>=50);(0,a.XX)(e,a.qy`<div class="notice cal-hint">
+    <div class="small"><span class="strong">Aus deinem Kalender:</span>
+      ${s.sport.length?a.qy` ${s.sport.map(e=>`${e.weekdayLabel} ${e.start} ${e.title}`).join(" · ")} (zählt als Training).`:""}
+      ${d.length?` Meist frei: ${d.map(e=>e.label).join(", ")}.`:" Die nächsten Wochen sind ziemlich voll."}</div>
+    <div class="row wrap mt-8"><button type="button" class="btn btn-sm" data-cal-days>Freie Tage übernehmen</button>
+      <span class="tiny muted">Danach legt FitTrack jede Einheit in ein freies Zeitfenster.</span></div></div>`),(0,a.$)("[data-cal-days]",e).addEventListener("click",()=>{const e=Math.max(3,n()),a=c.slice(0,e).map(e=>e.weekday).sort((e,n)=>e-n);t(a)})}}}]);

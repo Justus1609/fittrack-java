@@ -1,0 +1,2456 @@
+openapi: 3.0.3
+info:
+  title: FitTrack API
+  version: 0.1.0
+  description: |
+    Schnittstelle des Java-Backends von FitTrack (Tomcat 9). Alle Pfade liegen unter `<Context-Path>/api`,
+    im Standard also unter `http://localhost:8080/fittrack-java/api`.
+
+    **Anmeldung.** Nach Registrierung oder Login setzt der Server das Cookie `fittrack_sid`
+    (`HttpOnly`, `SameSite=Strict`). Ohne Cookie antworten alle Pfade mit 401, außer `/auth/*`,
+    `GET /health` und `/calendar/*`.
+
+    **Ändernde Anfragen** (`POST`, `PUT`, `PATCH`, `DELETE`) müssen von derselben Herkunft kommen
+    (`Origin` und `Sec-Fetch-Site` werden geprüft). Ein Inhalt muss `application/json` sein und darf
+    höchstens 2 MB groß sein.
+
+    **Fehler** haben immer die Form `{"error": "Meldung"}`, bei Eingabefehlern zusätzlich `details`.
+    Übliche Statuscodes: 400 ungültige Eingabe, 401 nicht angemeldet, 403 nicht erlaubt, 404 nicht gefunden,
+    409 Konflikt, 413 zu groß, 415 kein JSON, 429 zu viele Anfragen (mit `Retry-After`), 500 Serverfehler.
+
+    **Streams.** Lang laufende KI-Funktionen antworten als `application/x-ndjson`: eine JSON-Zeile pro
+    Ereignis. Leerzeilen dienen als Lebenszeichen und sind zu ignorieren. Fehler nach Beginn des Streams
+    kommen als Zeile `{"type": "error", "message": "…"}`; der HTTP-Status ist dann schon 200.
+
+    **Datumsangaben** sind `JJJJ-MM-TT`. Fehlt der Parameter `date`, gilt der heutige Tag.
+
+    Die Antworten sind hier in ihren wichtigsten Feldern beschrieben. Pläne, Einheiten und Auswertungen
+    sind JSON-Objekte ohne festes Schema im Code (siehe docs/architektur-entscheidungen.md, Nr. 5).
+
+    Ansehen: die Datei in https://editor.swagger.io laden oder
+    `npx @redocly/cli preview-docs docs/openapi.yaml`.
+servers:
+  - url: http://localhost:8080/fittrack-java/api
+    description: Tomcat lokal
+  - url: http://localhost:8090/fittrack-java/api
+    description: Entwicklung mit ./mvnw -Pdev package cargo:run
+
+tags:
+  - name: Status
+  - name: Anmeldung
+  - name: Profil
+  - name: Profilbild
+  - name: Telegram
+  - name: Kontosicherheit
+  - name: Körperdaten
+  - name: Auswertungen
+  - name: Insights
+  - name: Connect
+  - name: Kalender
+  - name: Training
+  - name: Wetter
+  - name: Ernährung
+  - name: Essenspläne
+  - name: KI
+  - name: Kalender-Abo
+  - name: Admin
+
+security:
+  - sitzung: []
+
+paths:
+  /health:
+    get:
+      tags: [Status]
+      summary: Läuft die Anwendung, welche Version, ist die Datenbank erreichbar
+      security: []
+      responses:
+        '200':
+          description: Status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, enum: [ok, error] }
+                  app: { type: string, example: FitTrack }
+                  contextPath: { type: string, example: /fittrack-java }
+                  database: { type: string, enum: [ok, error] }
+                  version: { type: string }
+                  commit: { type: string, nullable: true }
+                  buildTime: { type: string, nullable: true }
+                  time: { type: string, format: date-time }
+
+  # ------------------------------------------------------------------ Anmeldung
+  /auth/register:
+    post:
+      tags: [Anmeldung]
+      summary: Konto anlegen und anmelden
+      description: Limit 20 Versuche in 15 Minuten pro IP-Adresse (gilt für alle vier Pfade der Anmeldung zusammen).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/ProfilEingabe'
+                - type: object
+                  required: [email, password, weightKg, consent]
+                  properties:
+                    email: { type: string, format: email }
+                    password: { type: string, format: password }
+                    weightKg: { type: number, minimum: 30, maximum: 300 }
+                    consent: { type: boolean, description: Einwilligung in die Verarbeitung der Gesundheitsdaten, muss true sein }
+      responses:
+        '201':
+          description: Konto angelegt, Cookie gesetzt. Die Wiederherstellungscodes werden nur hier angezeigt.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: '#/components/schemas/Nutzer' }
+                  recoveryCodes: { type: array, items: { type: string } }
+        '400': { $ref: '#/components/responses/Fehler' }
+        '409': { $ref: '#/components/responses/Fehler' }
+        '429': { $ref: '#/components/responses/ZuViele' }
+  /auth/login:
+    post:
+      tags: [Anmeldung]
+      summary: Anmelden mit E-Mail und Passwort
+      description: |
+        Ist die Zwei-Faktor-Anmeldung aktiv, kommt statt des Nutzers `{"twoFactor": true, "challenge": "…"}`
+        zurück; weiter mit `/auth/login/verify`. Nach 10 Fehlversuchen ist das Konto 15 Minuten gesperrt.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string }
+                password: { type: string, format: password }
+      responses:
+        '200':
+          description: Angemeldet (Cookie gesetzt) oder zweiter Faktor nötig
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    properties:
+                      user: { $ref: '#/components/schemas/Nutzer' }
+                  - type: object
+                    properties:
+                      twoFactor: { type: boolean }
+                      challenge: { type: string }
+        '401': { $ref: '#/components/responses/Fehler' }
+        '429': { $ref: '#/components/responses/ZuViele' }
+  /auth/login/verify:
+    post:
+      tags: [Anmeldung]
+      summary: Zweiter Schritt der Anmeldung (Code aus der Authenticator-App oder Wiederherstellungscode)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challenge, code]
+              properties:
+                challenge: { type: string }
+                code: { type: string, minLength: 6, maxLength: 20 }
+      responses:
+        '200':
+          description: Angemeldet
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: '#/components/schemas/Nutzer' }
+                  recoveryCodes: { type: object, description: Anzahl der noch gültigen Wiederherstellungscodes }
+        '401': { $ref: '#/components/responses/Fehler' }
+        '429': { $ref: '#/components/responses/ZuViele' }
+  /auth/recover:
+    post:
+      tags: [Anmeldung]
+      summary: Passwort vergessen – neues Passwort mit einem Wiederherstellungscode setzen
+      description: Meldet alle Geräte ab. Es gehen keine Daten verloren, die Verschlüsselung hängt nicht am Passwort.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, code, newPassword]
+              properties:
+                email: { type: string, format: email }
+                code: { type: string }
+                newPassword: { type: string, format: password }
+      responses:
+        '200':
+          description: Passwort geändert
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  remainingCodes: { type: integer }
+        '400': { $ref: '#/components/responses/Fehler' }
+        '429': { $ref: '#/components/responses/ZuViele' }
+  /auth/logout:
+    post:
+      tags: [Anmeldung]
+      summary: Abmelden (Sitzung löschen, Cookie entfernen)
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+  /auth/me:
+    get:
+      tags: [Anmeldung]
+      summary: Angemeldeter Nutzer oder null
+      security: []
+      responses:
+        '200':
+          description: Nutzer
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    allOf: [{ $ref: '#/components/schemas/Nutzer' }]
+                    nullable: true
+
+  # ------------------------------------------------------------------ Profil
+  /profile:
+    get:
+      tags: [Profil]
+      summary: Eigenes Profil
+      responses:
+        '200': { $ref: '#/components/responses/NutzerAntwort' }
+    put:
+      tags: [Profil]
+      summary: Profil ändern (nur die gesendeten Felder)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProfilEingabe' }
+      responses:
+        '200': { $ref: '#/components/responses/NutzerAntwort' }
+        '400': { $ref: '#/components/responses/Fehler' }
+  /profile/email:
+    put:
+      tags: [Profil]
+      summary: E-Mail-Adresse ändern (mit Passwortbestätigung)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, format: password }
+      responses:
+        '200': { $ref: '#/components/responses/NutzerAntwort' }
+        '401': { $ref: '#/components/responses/Fehler' }
+        '409': { $ref: '#/components/responses/Fehler' }
+  /profile/password:
+    put:
+      tags: [Profil]
+      summary: Passwort ändern; andere Geräte werden abgemeldet
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword: { type: string, format: password }
+                newPassword: { type: string, format: password }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '401': { $ref: '#/components/responses/Fehler' }
+  /profile/export:
+    get:
+      tags: [Profil]
+      summary: Alle eigenen Daten als JSON-Datei (DSGVO Art. 15 und 20)
+      responses:
+        '200':
+          description: Download `fittrack-export.json`
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  exportedAt: { type: string, format: date-time }
+                  account: { $ref: '#/components/schemas/Nutzer' }
+                  dashboardLayout: { type: array, items: { type: object } }
+                  avatar:
+                    type: object
+                    description: Einstellungen des Profilbilds, verdiente Objekte und das Foto selbst (Base64)
+                    properties:
+                      settings: { $ref: '#/components/schemas/Avatar' }
+                      unlockedItems: { type: array, items: { type: object } }
+                      photo: { type: object, nullable: true }
+                  bodyMetrics: { type: array, items: { type: object } }
+                  trainingPlans: { type: array, items: { type: object } }
+                  workouts: { type: array, items: { type: object } }
+                  foodLog: { type: array, items: { type: object } }
+                  customFoods: { type: array, items: { type: object } }
+                  mealPlans: { type: array, items: { type: object } }
+                  dailyBriefings: { type: array, items: { type: object } }
+                  aiUsage: { type: array, items: { type: object } }
+                  security: { type: object }
+  /profile/delete:
+    post:
+      tags: [Profil]
+      summary: Konto und alle Daten endgültig löschen (DSGVO Art. 17)
+      requestBody: { $ref: '#/components/requestBodies/Passwort' }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '401': { $ref: '#/components/responses/Fehler' }
+  /profile/dashboard:
+    get:
+      tags: [Profil]
+      summary: Anordnung der Dashboard-Widgets
+      responses:
+        '200': { $ref: '#/components/responses/Layout' }
+    put:
+      tags: [Profil]
+      summary: Anordnung speichern (jedes Widget höchstens einmal)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [layout]
+              properties:
+                layout:
+                  type: array
+                  items:
+                    type: object
+                    required: [id, size]
+                    properties:
+                      id: { type: string, description: Widget-Kennung }
+                      size: { type: string, description: eine für das Widget erlaubte Größe }
+      responses:
+        '200': { $ref: '#/components/responses/Layout' }
+        '400': { $ref: '#/components/responses/Fehler' }
+  /profile/demo-data:
+    get:
+      tags: [Profil]
+      summary: Sind im Konto schon Daten vorhanden
+      responses:
+        '200':
+          description: Antwort
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  hasData: { type: boolean }
+    post:
+      tags: [Profil]
+      summary: 90 Tage Beispieldaten ins eigene Konto laden
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                replace: { type: boolean, description: vorhandene Daten ersetzen }
+      responses:
+        '201':
+          description: Zusammenfassung der angelegten Daten
+          content:
+            application/json:
+              schema: { type: object }
+        '409': { $ref: '#/components/responses/Fehler' }
+  /profile/demo-data/clear:
+    post:
+      tags: [Profil]
+      summary: Alle Gesundheitsdaten des Kontos löschen (Konto bleibt)
+      requestBody: { $ref: '#/components/requestBodies/Passwort' }
+      responses:
+        '200':
+          description: Zusammenfassung der gelöschten Daten
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Fehler' }
+
+  # ------------------------------------------------------------------ Kontosicherheit
+  /profile/security:
+    get:
+      tags: [Kontosicherheit]
+      summary: Zwei-Faktor-Status, Wiederherstellungscodes und angemeldete Geräte
+      responses:
+        '200':
+          description: Übersicht
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sessions: { type: array, items: { type: object } }
+  /profile/recovery-codes:
+    post:
+      tags: [Kontosicherheit]
+      summary: Neue Wiederherstellungscodes erzeugen (die alten verfallen)
+      requestBody: { $ref: '#/components/requestBodies/Passwort' }
+      responses:
+        '200':
+          description: Codes, werden nur einmal angezeigt
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  recoveryCodes: { type: array, items: { type: string } }
+        '401': { $ref: '#/components/responses/Fehler' }
+  /profile/totp/setup:
+    post:
+      tags: [Kontosicherheit]
+      summary: Zwei-Faktor-Anmeldung vorbereiten (Geheimnis für die Authenticator-App)
+      requestBody: { $ref: '#/components/requestBodies/Passwort' }
+      responses:
+        '200':
+          description: Daten für die Einrichtung
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Fehler' }
+        '409': { $ref: '#/components/responses/Fehler' }
+  /profile/totp/enable:
+    post:
+      tags: [Kontosicherheit]
+      summary: Zwei-Faktor-Anmeldung mit einem Code aus der App einschalten
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, minLength: 6, maxLength: 10 }
+      responses:
+        '200':
+          description: Eingeschaltet. Gab es noch keine Wiederherstellungscodes, kommen sie mit.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  recoveryCodes: { type: array, items: { type: string } }
+        '400': { $ref: '#/components/responses/Fehler' }
+  /profile/totp/disable:
+    post:
+      tags: [Kontosicherheit]
+      summary: Zwei-Faktor-Anmeldung ausschalten
+      requestBody: { $ref: '#/components/requestBodies/Passwort' }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '401': { $ref: '#/components/responses/Fehler' }
+  /profile/sessions/{sid}:
+    delete:
+      tags: [Kontosicherheit]
+      summary: Ein Gerät abmelden
+      parameters:
+        - name: sid
+          in: path
+          required: true
+          schema: { type: string }
+          description: Kennung der Sitzung aus `/profile/security`
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '404': { $ref: '#/components/responses/Fehler' }
+  /profile/sessions/logout-others:
+    post:
+      tags: [Kontosicherheit]
+      summary: Alle anderen Geräte abmelden
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+  /profile/calendar:
+    get:
+      tags: [Kalender-Abo]
+      summary: Ist das Kalender-Abo aktiv
+      responses:
+        '200': { $ref: '#/components/responses/KalenderStatus' }
+    post:
+      tags: [Kalender-Abo]
+      summary: Kalender-Abo einschalten oder Adresse erneuern
+      description: Das Token steht nur in dieser Antwort; in der Datenbank liegt nur sein HMAC.
+      responses:
+        '200': { $ref: '#/components/responses/KalenderStatus' }
+    delete:
+      tags: [Kalender-Abo]
+      summary: Kalender-Abo abschalten
+      responses:
+        '200': { $ref: '#/components/responses/KalenderStatus' }
+  # ------------------------------------------------------------------ Profilbild
+  /avatar:
+    get:
+      tags: [Profilbild]
+      summary: Profilbild-Einstellungen, Serien und alle Avatar-Objekte mit ihrem Stand
+      description: |
+        Prüft bei jedem Aufruf, ob neue Objekte verdient sind. `newlyUnlocked` nennt sie genau einmal
+        (das Frontend zeigt dann einen Hinweis). Zwei Serien schalten Objekte frei:
+        `nutrition` zählt Tage in Folge mit mindestens einem Tagebucheintrag, `training` zählt Wochen in Folge
+        (Montag bis Sonntag) mit mindestens `daysPerWeek` Trainingstagen. Der laufende Tag bzw. die laufende
+        Woche darf noch offen sein. Ein freigeschaltetes Objekt bleibt, auch wenn die Serie reißt.
+        Admins haben immer alle Objekte (`allUnlocked`).
+      responses:
+        '200':
+          description: Stand
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  avatar: { $ref: '#/components/schemas/Avatar' }
+                  streaks:
+                    type: object
+                    properties:
+                      nutrition:
+                        type: object
+                        properties:
+                          current: { type: integer, description: Tage in Folge (0, wenn die Serie gerissen ist) }
+                          best: { type: integer }
+                          doneToday: { type: boolean }
+                      training:
+                        type: object
+                        properties:
+                          current: { type: integer, description: Wochen in Folge }
+                          best: { type: integer }
+                          daysThisWeek: { type: integer }
+                          daysPerWeek: { type: integer, example: 2 }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string, example: cap }
+                        slot: { type: string, enum: [headwear, eyewear, extra] }
+                        label: { type: string, example: Cap }
+                        track: { type: string, enum: [nutrition, training] }
+                        threshold: { type: integer, description: nötige Länge der Serie in Tagen bzw. Wochen }
+                        unlocked: { type: boolean, description: darf angelegt werden (verdient oder Admin) }
+                        earned: { type: boolean, description: per Serie verdient }
+                        unlockedAt: { type: string, format: date-time, nullable: true }
+                        progress: { type: integer, description: aktuelle Serie, höchstens threshold }
+                  allUnlocked: { type: boolean }
+                  newlyUnlocked:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        label: { type: string }
+    put:
+      tags: [Profilbild]
+      summary: Profilbild-Einstellungen ändern (nur die gesendeten Felder)
+      description: |
+        `items` nennt je Platz ein Objekt oder `null` (abnehmen). Ein Objekt, das noch nicht freigeschaltet ist,
+        wird mit 403 abgelehnt. `mode: photo` setzt ein hochgeladenes Foto voraus.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Avatar' }
+      responses:
+        '200': { $ref: '#/components/responses/NutzerAntwort' }
+        '400': { $ref: '#/components/responses/Fehler' }
+        '403': { $ref: '#/components/responses/Fehler' }
+  /avatar/photo:
+    get:
+      tags: [Profilbild]
+      summary: Das eigene Foto (JPEG oder PNG)
+      responses:
+        '200':
+          description: Bild, mit `Cache-Control no-store`
+          content:
+            image/jpeg: { schema: { type: string, format: binary } }
+            image/png: { schema: { type: string, format: binary } }
+        '404': { $ref: '#/components/responses/Fehler' }
+    put:
+      tags: [Profilbild]
+      summary: Foto hochladen und als Profilbild verwenden
+      description: |
+        Das Bild kommt als Data-URL im JSON (`data:image/jpeg;base64,…` oder `data:image/png;base64,…`),
+        damit CSRF-Schutz und Größenbegrenzung wie bei allen Anfragen greifen. Angenommen werden nur echte
+        JPEG- und PNG-Dateien (geprüft wird der Inhalt) mit 64 bis 1024 Pixel Kantenlänge und höchstens 500 KB.
+        Das Frontend schneidet das Foto vorher quadratisch zu und verkleinert es auf 320 × 320 Pixel.
+        Gespeichert wird verschlüsselt.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [image]
+              properties:
+                image: { type: string, example: 'data:image/jpeg;base64,/9j/4AAQ…' }
+      responses:
+        '200': { $ref: '#/components/responses/NutzerAntwort' }
+        '400': { $ref: '#/components/responses/Fehler' }
+        '413': { $ref: '#/components/responses/Fehler' }
+    delete:
+      tags: [Profilbild]
+      summary: Foto löschen
+      description: War das Foto das aktuelle Profilbild, zeigt FitTrack wieder die Anfangsbuchstaben.
+      responses:
+        '200': { $ref: '#/components/responses/NutzerAntwort' }
+
+  # ------------------------------------------------------------------ Telegram
+  /telegram:
+    get:
+      tags: [Telegram]
+      summary: Stand der Telegram-Anbindung (Bot eingerichtet, verbunden, eingeschaltet, Essenszeiten)
+      responses:
+        '200': { $ref: '#/components/responses/TelegramStatus' }
+    put:
+      tags: [Telegram]
+      summary: Nachrichten ein- oder ausschalten und Essenszeiten festlegen (nur die gesendeten Felder)
+      description: |
+        Eine Uhrzeit ist `HH:MM` in der Zeitzone des Servers oder `null` (zu dieser Mahlzeit keine Nachricht).
+        Einschalten setzt eine Verbindung und mindestens eine Uhrzeit voraus.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled: { type: boolean }
+                times: { $ref: '#/components/schemas/Essenszeiten' }
+                checkin:
+                  type: object
+                  description: Erinnerung an den Tages-Check-in (Insights) mit Knöpfen im Chat
+                  properties:
+                    enabled: { type: boolean }
+                    time: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', example: '21:30' }
+      responses:
+        '200': { $ref: '#/components/responses/TelegramStatus' }
+        '400': { $ref: '#/components/responses/Fehler' }
+  /telegram/link:
+    post:
+      tags: [Telegram]
+      summary: Verbindungslink erzeugen (gilt 15 Minuten und einmal)
+      description: |
+        Der Nutzer öffnet `url` in Telegram und tippt auf „Start“; Telegram schickt dann `/start <Code>` an den Bot.
+        In der Datenbank liegt nur der HMAC des Codes. Limit: 15 Links bzw. Testnachrichten in 10 Minuten.
+      responses:
+        '200':
+          description: Link
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url: { type: string, example: 'https://t.me/MeinFitTrackBot?start=Ab3dEf6hIj9kLm2n' }
+                  botName: { type: string }
+                  expiresAt: { type: string, format: date-time }
+                  validMinutes: { type: integer, example: 15 }
+        '429': { $ref: '#/components/responses/ZuViele' }
+        '502': { $ref: '#/components/responses/Fehler' }
+        '503': { $ref: '#/components/responses/Fehler' }
+    delete:
+      tags: [Telegram]
+      summary: Verbindung trennen (schaltet die Nachrichten aus, die Essenszeiten bleiben)
+      responses:
+        '200': { $ref: '#/components/responses/TelegramStatus' }
+  /telegram/link/check:
+    post:
+      tags: [Telegram]
+      summary: Neue Nachrichten an den Bot abholen und den Stand liefern (steht die Verbindung schon?)
+      responses:
+        '200': { $ref: '#/components/responses/TelegramStatus' }
+        '502': { $ref: '#/components/responses/Fehler' }
+  /telegram/test:
+    post:
+      tags: [Telegram]
+      summary: Sofort eine Testnachricht schicken (nächste Mahlzeit von heute, ohne Essensplan ein Hinweis)
+      responses:
+        '200':
+          description: Verschickt
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sent: { type: boolean }
+                  meal: { type: string, nullable: true, example: lunch }
+                  hasPlan: { type: boolean }
+        '400': { $ref: '#/components/responses/Fehler' }
+        '409': { $ref: '#/components/responses/Fehler' }
+        '429': { $ref: '#/components/responses/ZuViele' }
+
+  /calendar/{token}.ics:
+    get:
+      tags: [Kalender-Abo]
+      summary: Alle Einheiten der aktiven Pläne als Kalender (für Kalender-Apps, ohne Cookie)
+      description: Die Anmeldung ist das geheime Token in der Adresse. Limit 60 Abrufe pro Minute pro IP-Adresse.
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/uhrzeit'
+      responses:
+        '200':
+          description: iCalendar
+          content:
+            text/calendar:
+              schema: { type: string }
+        '404': { $ref: '#/components/responses/Fehler' }
+        '429': { $ref: '#/components/responses/ZuViele' }
+
+  # ------------------------------------------------------------------ Körperdaten
+  /metrics:
+    get:
+      tags: [Körperdaten]
+      summary: Messwerte, optional nach Typ und Zeitraum
+      parameters:
+        - name: type
+          in: query
+          schema: { type: string }
+          description: z. B. weight, body_fat, resting_hr, hrv, vo2max, sleep_hours (Liste in constants.json)
+        - $ref: '#/components/parameters/von'
+        - $ref: '#/components/parameters/bis'
+      responses:
+        '200':
+          description: Messwerte
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  metrics: { type: array, items: { $ref: '#/components/schemas/Messwert' } }
+    post:
+      tags: [Körperdaten]
+      summary: Messwert eintragen (ersetzt den Wert desselben Typs am selben Tag)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type, date, value]
+              properties:
+                type: { type: string }
+                date: { type: string, format: date, description: nicht in der Zukunft }
+                value: { type: number, description: Grenzen je Typ }
+      responses:
+        '201': { $ref: '#/components/responses/Ok' }
+        '400': { $ref: '#/components/responses/Fehler' }
+  /metrics/{id}:
+    delete:
+      tags: [Körperdaten]
+      summary: Messwert löschen
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '404': { $ref: '#/components/responses/Fehler' }
+  /health/import:
+    post:
+      tags: [Körperdaten]
+      summary: Import aus Apple Health oder GPX-Dateien
+      description: |
+        Der Browser liest die Exportdatei selbst (Web Worker), fasst die Daten zusammen und schickt sie
+        in Paketen. Der Server bekommt die Rohdatei nie.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                source: { type: string, enum: [apple_health, gpx], default: apple_health }
+                metrics: { type: array, maxItems: 5000, items: { type: object } }
+                workouts: { type: array, maxItems: 2000, items: { type: object } }
+      responses:
+        '200':
+          description: Anzahl der übernommenen und übersprungenen Einträge
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  result: { type: object }
+        '400': { $ref: '#/components/responses/Fehler' }
+  /dashboard:
+    get:
+      tags: [Auswertungen]
+      summary: Alle Daten für das Dashboard in einer Antwort
+      parameters: [{ $ref: '#/components/parameters/datum' }]
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+  /analytics/body:
+    get:
+      tags: [Auswertungen]
+      summary: Verlauf und Trends der Körperdaten
+      parameters:
+        - $ref: '#/components/parameters/datum'
+        - { name: days, in: query, schema: { type: integer, minimum: 7, maximum: 730, default: 90 } }
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+  /analytics/energy:
+    get:
+      tags: [Auswertungen]
+      summary: Energielevel („Body Battery“) heute und im Verlauf
+      parameters:
+        - $ref: '#/components/parameters/datum'
+        - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 60, default: 14 } }
+      responses:
+        '200':
+          description: Energielevel
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  today: { type: object }
+                  history: { type: array, items: { type: object } }
+  /analytics/fitness-age:
+    get:
+      tags: [Auswertungen]
+      summary: Fitnessalter im Vergleich zum tatsächlichen Alter
+      parameters: [{ $ref: '#/components/parameters/datum' }]
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+  /analytics/zones:
+    get:
+      tags: [Auswertungen]
+      summary: Herzfrequenz-Zonen
+      parameters: [{ $ref: '#/components/parameters/datum' }]
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+  /analytics/load:
+    get:
+      tags: [Auswertungen]
+      summary: Verlauf der Trainingsbelastung
+      parameters:
+        - $ref: '#/components/parameters/datum'
+        - { name: days, in: query, schema: { type: integer, minimum: 7, maximum: 180, default: 42 } }
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+  /analytics/insights:
+    get:
+      tags: [Auswertungen]
+      summary: Auffälligkeiten und Hinweise aus den eigenen Daten
+      parameters: [{ $ref: '#/components/parameters/datum' }]
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+  /analytics/weight-forecast:
+    get:
+      tags: [Auswertungen]
+      summary: Gewichtsprognose
+      parameters: [{ $ref: '#/components/parameters/datum' }]
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+  /analytics/race-prediction:
+    get:
+      tags: [Auswertungen]
+      summary: Zeitprognose für ein Wettkampfziel
+      parameters:
+        - $ref: '#/components/parameters/datum'
+        - { name: goal, in: query, required: true, schema: { type: string }, description: Ziel aus `/training/meta` }
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+        '400': { $ref: '#/components/responses/Fehler' }
+
+  # ------------------------------------------------------------------ Training
+  /training/meta:
+    get:
+      tags: [Training]
+      summary: Ziele, Niveaus, Standard-Trainingstage und Stand der KI für das Formular
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+  /training/plans:
+    get:
+      tags: [Training]
+      summary: Eigene Trainingspläne (ohne Einheiten)
+      responses:
+        '200':
+          description: Pläne
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  plans: { type: array, items: { $ref: '#/components/schemas/Plan' } }
+    post:
+      tags: [Training]
+      summary: Leeren Plan von Hand anlegen
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, startDate, endDate]
+              properties:
+                title: { type: string, maxLength: 100 }
+                description: { type: string, maxLength: 1000 }
+                startDate: { type: string, format: date }
+                endDate: { type: string, format: date }
+                eventDate: { type: string, format: date }
+      responses:
+        '201': { $ref: '#/components/responses/PlanAntwort' }
+        '400': { $ref: '#/components/responses/Fehler' }
+  /training/plans/generate:
+    post:
+      tags: [Training]
+      summary: Plan generieren lassen (Claude mit Freigabe und API-Key, sonst Vorlagen-Generator)
+      description: Antwort als Stream. Tageslimit je Nutzer (`AI_DAILY_LIMIT`, Standard 20).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [goal, level, startDate, days]
+              properties:
+                goal: { type: string, description: Ziel aus `/training/meta`, z. B. Halbmarathon }
+                level: { type: string }
+                startDate: { type: string, format: date, description: höchstens 7 Tage zurück }
+                eventDate: { type: string, format: date }
+                weeks: { type: integer, minimum: 4, maximum: 30 }
+                days:
+                  type: array
+                  description: 3 bis 6 verschiedene Wochentage (0 bis 6)
+                  items: { type: integer, minimum: 0, maximum: 6 }
+                environment:
+                  type: string
+                  enum: [both, outdoor, indoor]
+                  description: |
+                    Trainingsort. Ohne Angabe kein Wetter-Check. Bei `both` und `outdoor` prüft der Server die
+                    Vorhersage (Open-Meteo) für den gespeicherten Ort und gibt der KI Erfahrungswerte je Monat mit.
+                location: { $ref: '#/components/schemas/Ort' }
+      responses:
+        '200': { $ref: '#/components/responses/PlanStream' }
+        '400': { $ref: '#/components/responses/Fehler' }
+        '429': { $ref: '#/components/responses/ZuViele' }
+  /training/plans/{id}:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    get:
+      tags: [Training]
+      summary: Plan mit allen Einheiten
+      responses:
+        '200': { $ref: '#/components/responses/PlanAntwort' }
+        '404': { $ref: '#/components/responses/Fehler' }
+    patch:
+      tags: [Training]
+      summary: Titel, Beschreibung, Status oder Trainingsort ändern
+      description: Ein neuer Trainingsort gilt für alle offenen Lauf-, Rad- und Gehen-Einheiten ab heute; danach wird das Wetter geprüft.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string, maxLength: 100 }
+                summary: { type: string, maxLength: 1000 }
+                status: { type: string, enum: [active, archived] }
+                environment: { type: string, enum: [both, outdoor, indoor] }
+      responses:
+        '200': { $ref: '#/components/responses/PlanAntwort' }
+        '404': { $ref: '#/components/responses/Fehler' }
+    delete:
+      tags: [Training]
+      summary: Plan löschen
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '404': { $ref: '#/components/responses/Fehler' }
+  /training/plans/{id}/replan:
+    post:
+      tags: [Training]
+      summary: Plan ab heute an den aktuellen Stand anpassen
+      description: Antwort als Stream wie bei der Generierung.
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { $ref: '#/components/responses/PlanStream' }
+        '400': { $ref: '#/components/responses/Fehler' }
+        '404': { $ref: '#/components/responses/Fehler' }
+        '429': { $ref: '#/components/responses/ZuViele' }
+  /training/plans/{id}/weather:
+    post:
+      tags: [Training, Wetter]
+      summary: Plan jetzt gegen die Wettervorhersage prüfen (sonst automatisch alle 3 Stunden)
+      description: |
+        Nächste 7 Tage: Bei `both` wechseln Lauf-, Rad- und Gehen-Einheiten mit schlechtem Wetter nach drinnen
+        (und zurück, wenn es besser wird), bei `outdoor` verschiebt der Server sie auf den besten freien Tag derselben
+        Woche. Tag 8–16 nur Anzeige (`weather` an der Einheit). Erledigte, ausgelassene, von Hand verschobene
+        Einheiten und Wettkämpfe bleiben unverändert. Ohne Ort oder bei einem Fehler des Wetterdienstes steht der
+        Grund in `plan.weather.status` und `plan.weather.message`.
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200':
+          description: Plan mit Wetter und den Änderungen dieser Prüfung
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  plan: { $ref: '#/components/schemas/Plan' }
+                  changes:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        sessionId: { type: integer }
+                        type: { type: string, enum: [moved, indoor, outdoor] }
+                        text: { type: string }
+        '400': { $ref: '#/components/responses/Fehler' }
+        '404': { $ref: '#/components/responses/Fehler' }
+  /training/plans/{id}/calendar.ics:
+    get:
+      tags: [Training]
+      summary: Plan als Kalenderdatei herunterladen
+      parameters:
+        - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/uhrzeit'
+      responses:
+        '200':
+          description: iCalendar
+          content:
+            text/calendar:
+              schema: { type: string }
+        '404': { $ref: '#/components/responses/Fehler' }
+  /training/plans/{id}/sessions:
+    post:
+      tags: [Training]
+      summary: Einheit von Hand zum Plan hinzufügen
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/EinheitEingabe'
+                - required: [date, sport, title, durationMin, intensity]
+      responses:
+        '201': { $ref: '#/components/responses/EinheitAntwort' }
+        '400': { $ref: '#/components/responses/Fehler' }
+        '404': { $ref: '#/components/responses/Fehler' }
+  /training/sessions:
+    get:
+      tags: [Training]
+      summary: Einheiten aller Pläne in einem Zeitraum
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        '200':
+          description: Einheiten
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sessions: { type: array, items: { $ref: '#/components/schemas/Einheit' } }
+        '400': { $ref: '#/components/responses/Fehler' }
+  /training/sessions/{id}:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    patch:
+      tags: [Training]
+      summary: Einheit abhaken, überspringen oder ändern
+      description: |
+        Mit `status: done` legt der Server in derselben Transaktion ein Training an und speichert die
+        tatsächlichen Werte aus `actual`. Jeder andere Status entfernt dieses Training wieder.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/EinheitEingabe'
+                - type: object
+                  properties:
+                    status: { type: string, enum: [planned, done, skipped] }
+                    actual:
+                      type: object
+                      properties:
+                        durationMin: { type: integer, minimum: 1, maximum: 600 }
+                        distanceKm: { type: number, minimum: 0, maximum: 400 }
+                        feeling: { type: integer, minimum: 1, maximum: 5 }
+                        notes: { type: string, maxLength: 500 }
+                        exercises: { type: array, maxItems: 15, items: { $ref: '#/components/schemas/Uebung' }, description: nur bei Krafteinheiten; werden ins Training übernommen }
+      responses:
+        '200': { $ref: '#/components/responses/EinheitAntwort' }
+        '400': { $ref: '#/components/responses/Fehler' }
+        '404': { $ref: '#/components/responses/Fehler' }
+    delete:
+      tags: [Training]
+      summary: Einheit löschen
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '404': { $ref: '#/components/responses/Fehler' }
+  /training/workouts:
+    get:
+      tags: [Training]
+      summary: Absolvierte Trainings (abgehakt, von Hand eingetragen oder importiert)
+      parameters:
+        - $ref: '#/components/parameters/von'
+        - $ref: '#/components/parameters/bis'
+      responses:
+        '200':
+          description: Trainings
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  workouts: { type: array, items: { type: object } }
+    post:
+      tags: [Training]
+      summary: Training von Hand eintragen
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [date, sport, durationMin]
+              properties:
+                date: { type: string, format: date, description: nicht in der Zukunft }
+                sport: { type: string }
+                title: { type: string, maxLength: 100 }
+                durationMin: { type: integer, minimum: 1, maximum: 1440 }
+                distanceKm: { type: number, minimum: 0, maximum: 400 }
+                intensity: { type: string, default: mittel }
+                kcal: { type: integer, minimum: 0, maximum: 10000 }
+                notes: { type: string, maxLength: 500 }
+                exercises:
+                  type: array
+                  maxItems: 15
+                  description: nur bei sport = strength
+                  items: { $ref: '#/components/schemas/Uebung' }
+      responses:
+        '201': { $ref: '#/components/responses/Angelegt' }
+        '400': { $ref: '#/components/responses/Fehler' }
+  /training/strength:
+    get:
+      tags: [Training]
+      summary: Kraft-Fortschritt je Übung (letzte Sätze als Vorgabe, Bestwerte, Verlauf mit geschätztem 1RM nach Epley)
+      responses:
+        '200':
+          description: Übungen der letzten 12 Monate, zuletzt trainierte zuerst
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  exercises:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name: { type: string }
+                        lastDate: { type: string, format: date }
+                        lastSets: { type: array, items: { $ref: '#/components/schemas/Satz' } }
+                        sessions: { type: integer }
+                        best: { type: object, properties: { e1rmKg: { type: number }, date: { type: string, format: date, nullable: true } } }
+                        heaviest: { type: object, properties: { weightKg: { type: number }, reps: { type: integer }, date: { type: string, format: date, nullable: true } } }
+                        history: { type: array, items: { type: object } }
+                  suggestions: { type: array, items: { type: string } }
+                  e1rmMaxReps: { type: integer, example: 12 }
+  /training/workouts/{id}:
+    delete:
+      tags: [Training]
+      summary: Training löschen
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '404': { $ref: '#/components/responses/Fehler' }
+
+  # ------------------------------------------------------------------ Kalender verbinden (Termine lesen)
+  /calendar-import:
+    get:
+      tags: [Kalender]
+      summary: Verbundene Kalender, Trainingszeiten, erkannte Sporttermine, Termine der nächsten 7 Tage
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+    post:
+      tags: [Kalender]
+      summary: Kalender verbinden – { url, name? } (iCal-Link, auch webcal://) oder { ics, name? } (Inhalt einer .ics-Datei)
+      responses:
+        '201': { $ref: '#/components/responses/Objekt' }
+        '400': { $ref: '#/components/responses/Fehler' }
+  /calendar-import/{id}:
+    delete:
+      tags: [Kalender]
+      summary: Kalender trennen
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+  /calendar-import/window:
+    put:
+      tags: [Kalender]
+      summary: 'Trainingszeiten { start: "06:00", end: "21:30" } (mindestens zwei Stunden)'
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+  /calendar-import/events:
+    get:
+      tags: [Kalender]
+      summary: Termine eines Zeitraums (from, to; höchstens zwei Monate), mit erkannter Sportart
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+  /calendar-import/weekdays:
+    get:
+      tags: [Kalender]
+      summary: Anteil freier Tage je Wochentag und regelmäßige Sporttermine (für den Plan-Generator)
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+  /calendar-import/fit/{planId}:
+    post:
+      tags: [Kalender]
+      summary: 'Plan an den Kalender anpassen – { weeks?: 1–12, apply?: false } liefert die Vorschau, apply: true setzt sie um'
+      parameters: [{ name: planId, in: path, required: true, schema: { type: integer } }]
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+        '400': { $ref: '#/components/responses/Fehler' }
+  # ------------------------------------------------------------------ Connect
+  /connect:
+    get:
+      tags: [Connect]
+      summary: Freunde (mit Freigaben in beide Richtungen), gemeinsame Trainings, aktive Einladung, Bereiche zum Teilen
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+  /connect/invite:
+    post:
+      tags: [Connect]
+      summary: Neuer Einladungslink (7 Tage, einmal gültig); ein früherer wird ungültig. Der Code steht nur in der Antwort.
+      responses:
+        '201': { $ref: '#/components/responses/Objekt' }
+    delete:
+      tags: [Connect]
+      summary: Einladungslink zurückziehen
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+  /connect/invite/{code}:
+    get:
+      tags: [Connect]
+      summary: Vorschau – wer lädt ein (Name und Avatar, keine E-Mail-Adresse)
+      parameters: [{ name: code, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+        '404': { $ref: '#/components/responses/Fehler' }
+  /connect/invite/{code}/accept:
+    post:
+      tags: [Connect]
+      summary: Einladung annehmen ({ share? } = was ich teile; sonst Trainings und Trainingsplan)
+      parameters: [{ name: code, in: path, required: true, schema: { type: string } }]
+      responses:
+        '201': { $ref: '#/components/responses/Objekt' }
+        '404': { $ref: '#/components/responses/Fehler' }
+        '409': { $ref: '#/components/responses/Fehler' }
+  /connect/friends/{id}:
+    get:
+      tags: [Connect]
+      summary: Was ein Freund mit mir teilt (nur freigegebene Bereiche)
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+        '404': { $ref: '#/components/responses/Fehler' }
+    delete:
+      tags: [Connect]
+      summary: Verbindung trennen (offene Einladungen zu Trainings werden zurückgezogen)
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+  /connect/friends/{id}/share:
+    put:
+      tags: [Connect]
+      summary: 'Meine Freigaben für diese Person: { share: [activity, plan, energy, body, nutrition] }'
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+  /connect/friends/{id}/suggestions:
+    get:
+      tags: [Connect]
+      summary: Bis zu fünf Tage für ein gemeinsames Training (beide Pläne, Wetter, Wochenende)
+      parameters:
+        - { $ref: '#/components/parameters/id' }
+        - { name: sport, in: query, schema: { type: string, default: run } }
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+  /connect/joint:
+    post:
+      tags: [Connect]
+      summary: Zu einem gemeinsamen Training einladen ({ friendshipId, date, time, sport, durationMin, intensity, title?, place?, note? })
+      responses:
+        '201': { $ref: '#/components/responses/Objekt' }
+        '400': { $ref: '#/components/responses/Fehler' }
+  /connect/joint/{id}/accept:
+    post:
+      tags: [Connect]
+      summary: Zusagen – die Einheit kommt bei beiden in den Plan „Gemeinsame Trainings“
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+        '403': { $ref: '#/components/responses/Fehler' }
+        '409': { $ref: '#/components/responses/Fehler' }
+  /connect/joint/{id}/decline:
+    post:
+      tags: [Connect]
+      summary: Einladung ablehnen
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+  /connect/joint/{id}/cancel:
+    post:
+      tags: [Connect]
+      summary: Vereinbartes Training absagen oder eigene Einladung zurückziehen (geplante Einheiten verschwinden bei beiden)
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+  /weather/now:
+    get:
+      tags: [Wetter]
+      summary: Wetter-Widget – jetzt, alle drei Stunden bis morgen, sieben Tage (bewertet fürs Laufen draußen)
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+  # ------------------------------------------------------------------ Insights
+  /insights:
+    get:
+      tags: [Insights]
+      summary: Muster aus dem Tages-Check-in (Permutationstest + Benjamini-Hochberg), Stand je Frage und allgemeine Zusammenhänge
+      parameters: [{ $ref: '#/components/parameters/datum' }]
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+  /insights/checkin:
+    get:
+      tags: [Insights]
+      summary: Fragebogen eines Tages mit den Antworten (null = offen)
+      parameters: [{ $ref: '#/components/parameters/datum' }]
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+    put:
+      tags: [Insights]
+      summary: Antworten speichern (value null entfernt die Antwort)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [date, answers]
+              properties:
+                date: { type: string, format: date, description: heute oder höchstens 14 Tage zurück }
+                answers:
+                  type: array
+                  items:
+                    type: object
+                    required: [questionId]
+                    properties:
+                      questionId: { type: integer }
+                      value: { description: 'Ja/Nein: true/false oder 1/0, Skala: ganze Zahl zwischen min und max, null = entfernen' }
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+        '400': { $ref: '#/components/responses/Fehler' }
+        '404': { $ref: '#/components/responses/Fehler' }
+  /insights/questions:
+    get:
+      tags: [Insights]
+      summary: Eigene Fragen (auch pausierte) und noch nicht benutzte Vorlagen
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+    post:
+      tags: [Insights]
+      summary: Frage anlegen – aus einer Vorlage ({ template }) oder eigene (höchstens 20)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                template: { type: string, enum: [caffeine, caffeine_late, alcohol, stress, mood, screen, late_meal, outdoors, relax, soreness] }
+                text: { type: string, minLength: 3, maxLength: 120 }
+                label: { type: string, minLength: 2, maxLength: 28, description: Kurzname für die Auswertungen }
+                type: { type: string, enum: [yes_no, scale] }
+                min: { type: integer, minimum: 0, maximum: 9 }
+                max: { type: integer, minimum: 2, maximum: 10 }
+                lowLabel: { type: string, maxLength: 20 }
+                highLabel: { type: string, maxLength: 20 }
+      responses:
+        '201': { $ref: '#/components/responses/Objekt' }
+        '400': { $ref: '#/components/responses/Fehler' }
+  /insights/questions/order:
+    put:
+      tags: [Insights]
+      summary: Reihenfolge der Fragen ({ ids })
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+  /insights/questions/{id}:
+    patch:
+      tags: [Insights]
+      summary: Text, Kurzname, Beschriftungen ändern oder pausieren ({ active }); die Art der Frage bleibt
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+        '404': { $ref: '#/components/responses/Fehler' }
+    delete:
+      tags: [Insights]
+      summary: Frage samt Antworten löschen
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '404': { $ref: '#/components/responses/Fehler' }
+  # ------------------------------------------------------------------ Ernährung
+  /nutrition/meta:
+    get:
+      tags: [Ernährung]
+      summary: Mahlzeiten, Ernährungsformen, Allergene, Lebensmittelquellen und Stand der KI
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+  /nutrition/foods/search:
+    get:
+      tags: [Ernährung]
+      summary: Lebensmittel suchen (eigene, deutsche Datenbank, mit Key auch USDA)
+      description: Limit 60 Anfragen pro Minute pro Nutzer (zusammen mit der Barcode-Suche).
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 2, maxLength: 60 } }
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+        '429': { $ref: '#/components/responses/ZuViele' }
+  /nutrition/foods/custom:
+    get:
+      tags: [Ernährung]
+      summary: Eigene Lebensmittel
+      responses:
+        '200': { $ref: '#/components/responses/LebensmittelListe' }
+    post:
+      tags: [Ernährung]
+      summary: Eigenes Lebensmittel anlegen
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, per100]
+              properties:
+                name: { type: string, maxLength: 80 }
+                portionGrams: { type: number, minimum: 1, maximum: 2000 }
+                per100:
+                  type: object
+                  required: [kcal]
+                  properties:
+                    kcal: { type: number, minimum: 0, maximum: 900 }
+                    protein: { type: number, minimum: 0, maximum: 100 }
+                    carbs: { type: number, minimum: 0, maximum: 100 }
+                    fat: { type: number, minimum: 0, maximum: 100 }
+      responses:
+        '201': { $ref: '#/components/responses/Angelegt' }
+        '400': { $ref: '#/components/responses/Fehler' }
+  /nutrition/foods/custom/{id}:
+    delete:
+      tags: [Ernährung]
+      summary: Eigenes Lebensmittel löschen
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '404': { $ref: '#/components/responses/Fehler' }
+  /nutrition/foods/barcode/{code}:
+    get:
+      tags: [Ernährung]
+      summary: Produkt zu einem Barcode (Open Food Facts, mit Zwischenspeicher)
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string, pattern: '^\d{8,14}$' } }
+      responses:
+        '200': { $ref: '#/components/responses/LebensmittelAntwort' }
+        '400': { $ref: '#/components/responses/Fehler' }
+        '404': { $ref: '#/components/responses/Fehler' }
+        '429': { $ref: '#/components/responses/ZuViele' }
+  /nutrition/foods/recent:
+    get:
+      tags: [Ernährung]
+      summary: Häufig verwendete Lebensmittel der letzten Tage
+      parameters:
+        - { name: days, in: query, schema: { type: integer, minimum: 7, maximum: 90, default: 30 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 20, default: 8 } }
+      responses:
+        '200': { $ref: '#/components/responses/LebensmittelListe' }
+  /nutrition/foods/{ref}:
+    get:
+      tags: [Ernährung]
+      summary: Ein Lebensmittel mit Nährwerten
+      parameters:
+        - { name: ref, in: path, required: true, schema: { type: string, maxLength: 100 }, description: Kennung aus der Suche }
+      responses:
+        '200': { $ref: '#/components/responses/LebensmittelAntwort' }
+        '404': { $ref: '#/components/responses/Fehler' }
+  /nutrition/day:
+    get:
+      tags: [Ernährung]
+      summary: Tagebuch eines Tages mit Kalorienziel und Bilanz
+      parameters: [{ $ref: '#/components/parameters/datum' }]
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+  /nutrition/drinks:
+    get:
+      tags: [Ernährung]
+      summary: Getränke eines Tages mit Trinkziel (30 ml/kg + 0,5 l je Trainingsstunde), Koffein und Hinweisen
+      parameters: [{ $ref: '#/components/parameters/datum' }]
+      responses:
+        '200': { $ref: '#/components/responses/Getraenke' }
+    post:
+      tags: [Ernährung]
+      summary: Getränk eintragen (ohne Menge = übliche Portion, ohne Koffein = Wert des Getränks)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [date, kind]
+              properties:
+                date: { type: string, format: date, description: heute oder höchstens 60 Tage zurück }
+                kind: { type: string, enum: [water, coffee, espresso, tea, herbal, cola, energy, other] }
+                ml: { type: integer, minimum: 10, maximum: 2000 }
+                caffeineMg: { type: integer, minimum: 0, maximum: 1000 }
+                time: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', description: 'Uhrzeit (HH:MM); heute ohne Angabe: jetzt' }
+      responses:
+        '201': { $ref: '#/components/responses/Getraenke' }
+        '400': { $ref: '#/components/responses/Fehler' }
+  /nutrition/drinks/{id}:
+    delete:
+      tags: [Ernährung]
+      summary: Getränk löschen
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '404': { $ref: '#/components/responses/Fehler' }
+  /nutrition/favorites:
+    get:
+      tags: [Ernährung]
+      summary: Lieblingslebensmittel und -gerichte mit aktuellen Nährwerten
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+  /nutrition/favorites/foods:
+    post:
+      tags: [Ernährung]
+      summary: Lebensmittel merken ({ foodRef, grams? }); ist es schon Favorit, wird nur die Menge aktualisiert
+      responses:
+        '201': { $ref: '#/components/responses/Objekt' }
+        '404': { $ref: '#/components/responses/Fehler' }
+  /nutrition/favorites/meals:
+    post:
+      tags: [Ernährung]
+      summary: Gericht merken – { title, meal?, items[{ foodRef, grams }] } oder { title, fromLog { date, meal } }
+      responses:
+        '201': { $ref: '#/components/responses/Objekt' }
+        '400': { $ref: '#/components/responses/Fehler' }
+  /nutrition/favorites/{id}:
+    patch:
+      tags: [Ernährung]
+      summary: Name, Mahlzeit, Zutaten oder Menge ändern
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+        '404': { $ref: '#/components/responses/Fehler' }
+    delete:
+      tags: [Ernährung]
+      summary: Favorit entfernen
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '404': { $ref: '#/components/responses/Fehler' }
+  /nutrition/favorites/{id}/log:
+    post:
+      tags: [Ernährung]
+      summary: Favorit ins Tagebuch eintragen ({ date, meal? }); liefert die neue KCAL Battery
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '201': { $ref: '#/components/responses/Objekt' }
+  /nutrition/fridge:
+    get:
+      tags: [Ernährung]
+      summary: Lebensmittel für den Kühlschrank und der gespeicherte Kühlschrank (Zutaten, Ernährungsform, Ausschlüsse)
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+    put:
+      tags: [Ernährung]
+      summary: Kühlschrank speichern (verschlüsselt im Profil)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Kuehlschrank' }
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+        '400': { $ref: '#/components/responses/Fehler' }
+  /nutrition/fridge/suggest:
+    post:
+      tags: [Ernährung]
+      summary: Rezepte aus vorhandenen Zutaten, passend zu den heute noch offenen Nährwerten (mit KI-Freigabe von Claude, sonst aus der Rezeptdatenbank)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/Kuehlschrank'
+                - type: object
+                  required: [date, meal, fridge]
+                  properties:
+                    date: { type: string, format: date }
+                    meal: { type: string, enum: [breakfast, lunch, dinner, snack] }
+      responses:
+        '200':
+          description: Vorschläge; Nährwerte rechnet immer der Server
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  source: { type: string, enum: [ai, templates] }
+                  notice: { type: string, nullable: true }
+                  remaining: { type: object, description: heute noch offen (kcal, protein, carbs, fat) }
+                  target: { type: object, description: Ziel dieser Mahlzeit }
+                  share: { type: integer, description: Anteil der Mahlzeit am Offenen in Prozent }
+                  light: { type: boolean, description: Kalorienziel fast erreicht – nur leichte Ideen }
+                  recipes:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        title: { type: string }
+                        recipeId: { type: string, description: 'Rezept-ID, "leftovers" (Resteküche) oder "ai"' }
+                        items: { type: array, items: { type: object, properties: { ref: { type: string }, grams: { type: number }, status: { type: string, enum: [fridge, pantry, missing] } } } }
+                        totals: { type: object }
+                        fit: { type: object, description: Prozent des Mahlzeitenziels je Nährwert }
+                        missing: { type: array, items: { type: string } }
+                        steps: { type: array, items: { type: string } }
+        '400': { $ref: '#/components/responses/Fehler' }
+        '429': { $ref: '#/components/responses/ZuViele' }
+  /nutrition/week:
+    get:
+      tags: [Ernährung]
+      summary: Wochenbilanz („KCAL Battery“)
+      parameters:
+        - { name: start, in: query, schema: { type: string, format: date }, description: beliebiger Tag der Woche; gerechnet wird ab dem Wochenstart }
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+  /nutrition/log:
+    post:
+      tags: [Ernährung]
+      summary: Eintrag ins Tagebuch (Lebensmittel mit Menge oder Schnelleintrag)
+      description: Bei einem Lebensmittel rechnet der Server die Nährwerte aus der Menge.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [date, meal]
+              properties:
+                date: { type: string, format: date }
+                meal: { type: string, description: Mahlzeit aus `/nutrition/meta` }
+                foodRef: { type: string, description: zusammen mit grams }
+                grams: { type: number, minimum: 1, maximum: 3000 }
+                quick:
+                  type: object
+                  description: Schnelleintrag statt foodRef und grams
+                  required: [name, kcal]
+                  properties:
+                    name: { type: string, maxLength: 80 }
+                    kcal: { type: number, minimum: 0, maximum: 5000 }
+                    protein: { type: number, minimum: 0, maximum: 500 }
+                    carbs: { type: number, minimum: 0, maximum: 1000 }
+                    fat: { type: number, minimum: 0, maximum: 500 }
+      responses:
+        '201': { $ref: '#/components/responses/Angelegt' }
+        '400': { $ref: '#/components/responses/Fehler' }
+        '404': { $ref: '#/components/responses/Fehler' }
+  /nutrition/log/{id}:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    patch:
+      tags: [Ernährung]
+      summary: Menge oder Mahlzeit eines Eintrags ändern
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                meal: { type: string }
+                grams: { type: number, minimum: 1, maximum: 3000, description: nicht bei Schnelleinträgen }
+      responses:
+        '200':
+          description: Geänderter Eintrag
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  entry: { type: object }
+        '400': { $ref: '#/components/responses/Fehler' }
+        '404': { $ref: '#/components/responses/Fehler' }
+    delete:
+      tags: [Ernährung]
+      summary: Eintrag löschen
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '404': { $ref: '#/components/responses/Fehler' }
+  /nutrition/log/copy:
+    post:
+      tags: [Ernährung]
+      summary: Einträge eines anderen Tages kopieren („wie gestern“)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fromDate, toDate]
+              properties:
+                fromDate: { type: string, format: date }
+                toDate: { type: string, format: date }
+                meal: { type: string, description: nur diese Mahlzeit }
+      responses:
+        '201':
+          description: Anzahl der kopierten Einträge
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  added: { type: integer }
+        '400': { $ref: '#/components/responses/Fehler' }
+  /nutrition/parse:
+    post:
+      tags: [Ernährung]
+      summary: Freitext („2 Eier und ein Brötchen“) in Einträge übersetzen – nur Vorschau
+      description: |
+        Mit KI-Freigabe und API-Key ordnet Claude zu, sonst ein Stichwort-Abgleich. Gespeichert wird erst
+        über `POST /nutrition/log`. Limit 20 Anfragen in 10 Minuten pro Nutzer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string, minLength: 2 }
+      responses:
+        '200':
+          description: Vorschau
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  source: { type: string, enum: [ai, keywords] }
+                  items: { type: array, items: { type: object } }
+                  unmatched: { type: array, items: { type: string } }
+                  notice: { type: string, nullable: true }
+        '429': { $ref: '#/components/responses/ZuViele' }
+  /nutrition/photo:
+    post:
+      tags: [Ernährung]
+      summary: Mahlzeit per Foto erkennen – nur Vorschau
+      description: |
+        Claude erkennt Gericht, Bestandteile und Mengen (nur Lebensmittel der Datenbank), der Server rechnet die
+        Nährwerte. Das Foto wird nicht gespeichert. Braucht KI-Freigabe und API-Key (sonst 403 bzw. 503).
+        Gespeichert wird erst über `POST /nutrition/log`. Limit 20 Anfragen in 10 Minuten pro Nutzer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [image]
+              properties:
+                image: { type: string, description: 'Data-URL (JPEG oder PNG), höchstens 1 MB, 200–2000 Pixel' }
+                note: { type: string, maxLength: 200, description: 'z. B. „halbe Portion gegessen“' }
+      responses:
+        '200':
+          description: Vorschau
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  source: { type: string, enum: [ai] }
+                  isFood: { type: boolean }
+                  dish: { type: string, nullable: true }
+                  confidence: { type: string, enum: [hoch, mittel, niedrig] }
+                  items: { type: array, items: { type: object } }
+                  unmatched: { type: array, items: { type: string } }
+                  notice: { type: string, nullable: true }
+        '400': { $ref: '#/components/responses/Fehler' }
+        '403': { $ref: '#/components/responses/Fehler' }
+        '413': { $ref: '#/components/responses/Fehler' }
+        '429': { $ref: '#/components/responses/ZuViele' }
+        '502': { $ref: '#/components/responses/Fehler' }
+        '503': { $ref: '#/components/responses/Fehler' }
+
+  # ------------------------------------------------------------------ Wetter
+  /weather/places:
+    get:
+      tags: [Wetter]
+      summary: Ort suchen (Open-Meteo Geocoding, ohne Key)
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 2, maxLength: 80 } }
+      responses:
+        '200':
+          description: Bis zu 6 Treffer
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  places:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: '#/components/schemas/Ort'
+                        - type: object
+                          properties:
+                            region: { type: string, nullable: true }
+                            country: { type: string, nullable: true }
+                            label: { type: string }
+        '502': { $ref: '#/components/responses/Fehler' }
+  /weather/location:
+    get:
+      tags: [Wetter]
+      summary: Gespeicherter Trainingsort (verschlüsselt im Profil)
+      responses:
+        '200':
+          description: Ort oder null
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  location: { allOf: [{ $ref: '#/components/schemas/Ort' }], nullable: true }
+                  enabled: { type: boolean, description: 'false, wenn der Server keine Wetterabfragen macht (WEATHER_ENABLED=false)' }
+    put:
+      tags: [Wetter]
+      summary: Trainingsort speichern
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Ort' }
+      responses:
+        '200':
+          description: Gespeicherter Ort (gerundet)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  location: { $ref: '#/components/schemas/Ort' }
+        '400': { $ref: '#/components/responses/Fehler' }
+    delete:
+      tags: [Wetter]
+      summary: Trainingsort entfernen
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+  /weather/forecast:
+    get:
+      tags: [Wetter]
+      summary: Vorhersage für 16 Tage am eigenen Ort, bewertet für eine Sportart
+      description: An Open-Meteo gehen nur auf 0,1° gerundete Koordinaten. Antworten werden 1 Stunde gepuffert.
+      parameters:
+        - { name: sport, in: query, schema: { type: string, enum: [run, bike, walk, brick], default: run } }
+      responses:
+        '200':
+          description: Vorhersage
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  location: { $ref: '#/components/schemas/Ort' }
+                  sport: { type: string }
+                  days: { type: array, items: { $ref: '#/components/schemas/WetterTag' } }
+                  source: { type: string }
+        '400': { $ref: '#/components/responses/Fehler' }
+        '502': { $ref: '#/components/responses/Fehler' }
+
+  # ------------------------------------------------------------------ Essenspläne
+  /nutrition/meal-plans:
+    get:
+      tags: [Essenspläne]
+      summary: Eigene Essenspläne (ohne Tage)
+      responses:
+        '200':
+          description: Pläne
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  plans: { type: array, items: { type: object } }
+  /nutrition/meal-plans/generate:
+    post:
+      tags: [Essenspläne]
+      summary: Essensplan für eine Woche generieren lassen
+      description: Antwort als Stream. Tageslimit je Nutzer wie bei Trainingsplänen.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [startDate]
+              properties:
+                startDate: { type: string, format: date }
+                diet: { type: string, default: all, description: Ernährungsform aus `/nutrition/meta` }
+                mealsPerDay: { type: integer, enum: [3, 4, 5], default: 4 }
+                favorites: { type: boolean, default: true, description: "Lieblingsgerichte und -lebensmittel einbauen (rotierend)" }
+                exclude: { type: array, maxItems: 10, items: { type: string }, description: Allergene aus `/nutrition/meta` }
+      responses:
+        '200': { $ref: '#/components/responses/PlanStream' }
+        '400': { $ref: '#/components/responses/Fehler' }
+        '429': { $ref: '#/components/responses/ZuViele' }
+  /nutrition/meal-plans/{id}:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    get:
+      tags: [Essenspläne]
+      summary: Essensplan mit allen Tagen und Mahlzeiten
+      responses:
+        '200': { $ref: '#/components/responses/PlanAntwort' }
+        '404': { $ref: '#/components/responses/Fehler' }
+    delete:
+      tags: [Essenspläne]
+      summary: Essensplan löschen
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '404': { $ref: '#/components/responses/Fehler' }
+  /nutrition/meal-plans/{id}/shopping-list:
+    get:
+      tags: [Essenspläne]
+      summary: Einkaufsliste für den Plan oder einen Teil davon
+      parameters:
+        - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/von'
+        - $ref: '#/components/parameters/bis'
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+        '404': { $ref: '#/components/responses/Fehler' }
+  /nutrition/meal-plans/{id}/apply:
+    post:
+      tags: [Essenspläne]
+      summary: Eine Mahlzeit aus dem Plan ins Tagebuch übernehmen
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [date, mealIndex]
+              properties:
+                date: { type: string, format: date, description: Tag im Plan }
+                mealIndex: { type: integer, minimum: 0, maximum: 10 }
+                targetDate: { type: string, format: date, description: Tag im Tagebuch, Standard ist date }
+      responses:
+        '201': { $ref: '#/components/responses/Objekt' }
+        '400': { $ref: '#/components/responses/Fehler' }
+        '404': { $ref: '#/components/responses/Fehler' }
+
+  # ------------------------------------------------------------------ KI
+  /ai/status:
+    get:
+      tags: [KI]
+      summary: Eigene KI-Freigabe, Tokenbudget und aktiver Generator
+      responses:
+        '200': { $ref: '#/components/responses/Objekt' }
+  /ai/chat:
+    post:
+      tags: [KI]
+      summary: Frage an den KI-Coach
+      description: |
+        Nur mit Freigabe durch einen Admin. Ohne API-Key antwortet der Demo-Chat (ohne KI).
+        Antwort als Stream: `start`, dann beliebig viele `status` und `delta`, am Ende `done` mit dem
+        Tokenbudget. Limit 30 Fragen in 10 Minuten pro Nutzer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [messages]
+              properties:
+                today: { type: string, format: date }
+                messages:
+                  type: array
+                  maxItems: 40
+                  description: Verlauf; ausgewertet werden die letzten 12, die letzte muss vom Nutzer sein
+                  items:
+                    type: object
+                    required: [role, content]
+                    properties:
+                      role: { type: string, enum: [user, assistant] }
+                      content: { type: string, description: 'höchstens 2000 Zeichen (user) bzw. 6000 (assistant)' }
+      responses:
+        '200':
+          description: Stream
+          content:
+            application/x-ndjson:
+              schema: { $ref: '#/components/schemas/ChatEreignis' }
+        '400': { $ref: '#/components/responses/Fehler' }
+        '403': { $ref: '#/components/responses/Fehler' }
+        '429': { $ref: '#/components/responses/ZuViele' }
+  /ai/briefing:
+    post:
+      tags: [KI]
+      summary: Tages-Kurzmeldung von Claude formulieren lassen
+      description: Ohne KI kommt die Kurzmeldung regelbasiert über `/dashboard`. Limit 20 Anfragen in 10 Minuten pro Nutzer.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                date: { type: string, format: date }
+      responses:
+        '200':
+          description: Kurzmeldung
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  briefing: { type: object }
+        '429': { $ref: '#/components/responses/ZuViele' }
+
+  # ------------------------------------------------------------------ Admin
+  /admin/overview:
+    get:
+      tags: [Admin]
+      summary: Konten, KI-Freigaben, Tokenverbrauch und Systemstatus
+      description: Nur für Admins. Enthält bewusst keine Gesundheitsdaten.
+      responses:
+        '200':
+          description: Übersicht
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  month: { type: string, example: 2026-11 }
+                  ai: { type: object }
+                  food: { type: object }
+                  totals: { type: object }
+                  byModel: { type: array, items: { type: object } }
+                  byKind: { type: array, items: { type: object } }
+                  byDay: { type: object }
+                  system: { type: object, description: 'Version, Commit, Laufzeit, Datenbankgröße, Speicher, Warnungen zur Konfiguration' }
+                  users: { type: array, items: { type: object } }
+        '403': { $ref: '#/components/responses/Fehler' }
+  /admin/users/{id}:
+    patch:
+      tags: [Admin]
+      summary: KI-Freigabe oder Tokenlimit eines Kontos ändern
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                aiStatus: { type: string, enum: [pending, approved, rejected, revoked] }
+                tokenLimit: { type: integer, minimum: 0, maximum: 50000000, nullable: true, description: null setzt auf den Standard zurück }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '400': { $ref: '#/components/responses/Fehler' }
+        '403': { $ref: '#/components/responses/Fehler' }
+        '404': { $ref: '#/components/responses/Fehler' }
+
+components:
+  securitySchemes:
+    sitzung:
+      type: apiKey
+      in: cookie
+      name: fittrack_sid
+      description: Sitzungs-Cookie aus Registrierung oder Login (7 Tage gültig)
+
+  parameters:
+    id:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+    datum:
+      name: date
+      in: query
+      schema: { type: string, format: date }
+      description: Stichtag, Standard ist heute
+    von:
+      name: from
+      in: query
+      schema: { type: string, format: date }
+    bis:
+      name: to
+      in: query
+      schema: { type: string, format: date }
+    uhrzeit:
+      name: time
+      in: query
+      schema: { type: string, pattern: '^([01]\d|2[0-3]):[0-5]\d$', example: '18:00' }
+      description: Uhrzeit der Termine; ohne Angabe ganztägig
+
+  requestBodies:
+    Passwort:
+      required: true
+      description: Bestätigung mit dem aktuellen Passwort
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [password]
+            properties:
+              password: { type: string, format: password }
+
+  responses:
+    Ok:
+      description: Erledigt
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              ok: { type: boolean, example: true }
+    Angelegt:
+      description: Angelegt
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              id: { type: integer }
+    Objekt:
+      description: JSON-Objekt (Felder siehe Service-Klasse)
+      content:
+        application/json:
+          schema: { type: object }
+    Fehler:
+      description: Fehler
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Fehler' }
+    ZuViele:
+      description: Zu viele Anfragen
+      headers:
+        Retry-After:
+          schema: { type: integer }
+          description: Sekunden bis zum nächsten Versuch
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Fehler' }
+    Getraenke:
+      description: Getränke eines Tages
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              goalMl: { type: integer }
+              goal: { type: object, description: 'Herleitung: baseMl, trainingMl, trainingMin, mlPerKg' }
+              totalMl: { type: integer }
+              percent: { type: integer }
+              caffeineMg: { type: integer }
+              caffeineLimitMg: { type: integer, example: 400 }
+              caffeineAtBedtimeMg: { type: integer, description: geschätzt um 23 Uhr (Halbwertszeit 5 h) }
+              entries: { type: array, items: { type: object } }
+              hints: { type: array, items: { type: object, properties: { level: { type: string }, text: { type: string } } } }
+              kinds: { type: array, items: { type: object } }
+    TelegramStatus:
+      description: Stand der Telegram-Anbindung
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              available: { type: boolean, description: Auf dem Server ist ein Bot eingerichtet }
+              botName: { type: string, nullable: true }
+              botError: { type: string, nullable: true, description: Telegram nicht erreichbar oder Token ungültig }
+              connected: { type: boolean }
+              chatName: { type: string, nullable: true }
+              connectedAt: { type: string, format: date-time, nullable: true }
+              enabled: { type: boolean }
+              times: { $ref: '#/components/schemas/Essenszeiten' }
+              linkPending: { type: boolean, description: Ein Verbindungslink ist noch gültig }
+              lastError: { type: string, nullable: true, description: Letzte Ablehnung durch Telegram, z. B. Bot blockiert }
+              timezone: { type: string, example: Europe/Berlin }
+              serverTime: { type: string, example: '08:12' }
+              graceMinutes: { type: integer, example: 30 }
+    NutzerAntwort:
+      description: Nutzer
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              user: { $ref: '#/components/schemas/Nutzer' }
+    Layout:
+      description: Dashboard-Layout
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              layout: { type: array, items: { type: object } }
+    KalenderStatus:
+      description: Stand des Kalender-Abos
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              enabled: { type: boolean }
+              createdAt: { type: string, nullable: true }
+              token: { type: string, description: nur direkt nach dem Einschalten }
+    PlanAntwort:
+      description: Plan
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              plan: { $ref: '#/components/schemas/Plan' }
+    EinheitAntwort:
+      description: Einheit
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              session: { $ref: '#/components/schemas/Einheit' }
+    LebensmittelAntwort:
+      description: Lebensmittel
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              food: { $ref: '#/components/schemas/Lebensmittel' }
+    LebensmittelListe:
+      description: Lebensmittel
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              foods: { type: array, items: { $ref: '#/components/schemas/Lebensmittel' } }
+    PlanStream:
+      description: Stream mit Fortschritt und am Ende dem fertigen Plan
+      content:
+        application/x-ndjson:
+          schema: { $ref: '#/components/schemas/PlanEreignis' }
+
+  schemas:
+    Fehler:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string, example: Plan nicht gefunden. }
+        details: { description: weitere Angaben bei Eingabefehlern }
+    Nutzer:
+      type: object
+      description: Konto ohne Passwort-Hash
+      properties:
+        id: { type: integer }
+        email: { type: string }
+        profile: { $ref: '#/components/schemas/ProfilEingabe' }
+        avatar: { $ref: '#/components/schemas/Avatar' }
+        consentAt: { type: string, format: date-time }
+        createdAt: { type: string }
+        role: { type: string, enum: [user, admin] }
+        aiStatus: { type: string, enum: [pending, approved, rejected, revoked] }
+    Avatar:
+      type: object
+      description: Einstellungen des Profilbilds; die erlaubten Werte stehen in `domain/AvatarCatalog.java`.
+      properties:
+        mode: { type: string, enum: [initials, avatar, photo], description: Anfangsbuchstaben, gezeichneter Avatar oder Foto }
+        skin: { type: string, example: s3 }
+        hair: { type: string, example: short }
+        hairColor: { type: string, example: brown }
+        eyes: { type: string, example: round }
+        background: { type: string, example: sky }
+        items:
+          type: object
+          description: Angelegte Objekte je Platz
+          properties:
+            headwear: { type: string, nullable: true, example: cap }
+            eyewear: { type: string, nullable: true, example: sunglasses_fast }
+            extra: { type: string, nullable: true }
+        photo: { type: string, nullable: true, readOnly: true, description: Zeitpunkt des hochgeladenen Fotos (zugleich Version der Bildadresse) oder null }
+    Satz:
+      type: object
+      required: [reps]
+      properties:
+        reps: { type: integer, minimum: 1, maximum: 100 }
+        weightKg: { type: number, minimum: 0, maximum: 500, description: 0 = Körpergewicht }
+    Uebung:
+      type: object
+      required: [name, sets]
+      properties:
+        name: { type: string, maxLength: 60 }
+        sets: { type: array, minItems: 1, maxItems: 20, items: { $ref: '#/components/schemas/Satz' } }
+    Kuehlschrank:
+      type: object
+      properties:
+        fridge: { type: array, maxItems: 40, items: { type: string, description: 'ID aus der Lebensmitteldatenbank, z. B. reis' } }
+        diet: { type: string, enum: [all, vegetarian, vegan], default: all }
+        exclude: { type: array, items: { type: string } }
+    Essenszeiten:
+      type: object
+      description: Uhrzeit je Mahlzeit (`HH:MM`, Zeitzone des Servers) oder null
+      properties:
+        breakfast: { type: string, nullable: true, example: '07:30' }
+        lunch: { type: string, nullable: true, example: '12:30' }
+        snack: { type: string, nullable: true, example: '15:30' }
+        dinner: { type: string, nullable: true, example: '19:00' }
+    ProfilEingabe:
+      type: object
+      description: Profilfelder; die genauen Regeln stehen in `web/support/ProfileInput.java`.
+      properties:
+        name: { type: string, maxLength: 80 }
+        birthDate: { type: string, format: date }
+        sex: { type: string }
+        heightCm: { type: number, minimum: 120, maximum: 230 }
+        calcBasis: { type: string }
+        activityLevel: { type: string }
+        nutritionGoal: { type: string }
+        targetWeightKg: { type: number, minimum: 30, maximum: 300, nullable: true }
+    Messwert:
+      type: object
+      properties:
+        id: { type: integer }
+        date: { type: string, format: date }
+        type: { type: string }
+        value: { type: number }
+        source: { type: string, example: manual }
+    Plan:
+      type: object
+      description: Trainings- oder Essensplan; in der Einzelansicht mit Einheiten bzw. Tagen.
+      properties:
+        id: { type: integer }
+        title: { type: string }
+        status: { type: string }
+    EinheitEingabe:
+      type: object
+      properties:
+        date: { type: string, format: date }
+        sport: { type: string }
+        title: { type: string, maxLength: 100 }
+        durationMin: { type: integer, minimum: 5, maximum: 600 }
+        distanceKm: { type: number, minimum: 0, maximum: 400, nullable: true }
+        intensity: { type: string }
+        description: { type: string, maxLength: 1000 }
+        place:
+          type: string
+          enum: [indoor, outdoor]
+          description: Von Hand gesetzt (wie ein geändertes Datum) ändert das Wetter die Einheit danach nicht mehr automatisch.
+    Einheit:
+      allOf:
+        - $ref: '#/components/schemas/EinheitEingabe'
+        - type: object
+          properties:
+            id: { type: integer }
+            status: { type: string }
+            weather: { $ref: '#/components/schemas/WetterTag' }
+            weatherNote: { type: string, nullable: true, description: 'z. B. „Wegen Regen (12 mm) drinnen: Laufband“' }
+            weatherMove:
+              type: object
+              nullable: true
+              properties:
+                from: { type: string, format: date }
+                reason: { type: string }
+            weatherLocked: { type: boolean }
+    Ort:
+      type: object
+      required: [name, lat, lon]
+      properties:
+        name: { type: string, maxLength: 80 }
+        lat: { type: number, minimum: -90, maximum: 90, description: wird auf 2 Nachkommastellen gerundet gespeichert }
+        lon: { type: number, minimum: -180, maximum: 180 }
+    WetterTag:
+      type: object
+      description: Tageswerte der Vorhersage mit Bewertung für draußen (Radfahren strenger als Laufen)
+      properties:
+        date: { type: string, format: date }
+        status: { type: string, enum: [good, fair, bad] }
+        reasons: { type: array, items: { type: string }, description: 'z. B. „Regen (9,9 mm)“ oder „Sturmböen bis 70 km/h“' }
+        code: { type: integer, description: WMO-Wettercode }
+        label: { type: string }
+        icon: { type: string }
+        tMax: { type: integer }
+        tMin: { type: integer }
+        precipMm: { type: number }
+        precipProb: { type: integer, nullable: true }
+        gustKmh: { type: integer }
+    Lebensmittel:
+      type: object
+      properties:
+        name: { type: string }
+        per100:
+          type: object
+          properties:
+            kcal: { type: number }
+            protein: { type: number }
+            carbs: { type: number }
+            fat: { type: number }
+            fiber: { type: number }
+        portionGrams: { type: number, nullable: true }
+    PlanEreignis:
+      description: Eine Zeile des Streams
+      oneOf:
+        - type: object
+          properties:
+            type: { type: string, enum: [progress] }
+        - type: object
+          properties:
+            type: { type: string, enum: [result] }
+            plan: { $ref: '#/components/schemas/Plan' }
+        - $ref: '#/components/schemas/StreamFehler'
+    ChatEreignis:
+      description: Eine Zeile des Streams
+      oneOf:
+        - type: object
+          properties:
+            type: { type: string, enum: [start] }
+            mode: { type: string, enum: [claude, demo] }
+            label: { type: string }
+        - type: object
+          properties:
+            type: { type: string, enum: [status, delta] }
+        - type: object
+          properties:
+            type: { type: string, enum: [done] }
+            tokens: { type: object, description: verbleibendes Tokenbudget }
+        - $ref: '#/components/schemas/StreamFehler'
+    StreamFehler:
+      type: object
+      properties:
+        type: { type: string, enum: [error] }
+        message: { type: string }

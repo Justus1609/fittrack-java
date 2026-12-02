@@ -1,0 +1,44 @@
+# Baut die WAR und führt alle Tests aus (Verbesserung 1).
+# Läuft bei jedem Push und jedem Pull Request; Node.js ist nicht nötig, weil das gebaute Frontend
+# in src/main/webapp eingecheckt ist.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        java: ['17', '21']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+      - name: Bauen und testen
+        run: ./mvnw --batch-mode --no-transfer-progress verify
+      - name: Testberichte aufbewahren
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: berichte-java-${{ matrix.java }}
+          path: |
+            target/surefire-reports/
+            target/site/jacoco/
+          if-no-files-found: ignore
+      - name: WAR aufbewahren
+        if: matrix.java == '17'
+        uses: actions/upload-artifact@v4
+        with:
+          name: fittrack-java-war
+          path: target/fittrack-java.war
