@@ -11,6 +11,7 @@ import { clearOffline } from '../lib/offline.js';
 import { avatarView } from './avatar.js';
 import { loadRewards, paintStreaks } from './rewards.js';
 import { mountWeatherWidget } from './weather-widget.js';
+import { destroyCoachWidget, mountCoachWidget, resetCoachWidget, updateCoachWidget } from './coach-widget.js';
 
 const NAV = [
   { key: 'dashboard', href: '#/dashboard', label: 'Dashboard', icon: 'dashboard' },
@@ -29,6 +30,7 @@ export async function logout() {
     toastError(err);
   }
   await clearOffline();
+  resetCoachWidget();
   resetState();
   navigate('/login');
 }
@@ -83,10 +85,12 @@ export function mountPage(navKey, content) {
     bindShell($('#app'));
     main = $('#page-slot');
     mountWeatherWidget($('[data-weather]'));
+    mountCoachWidget($('.app'));
     // Serien in der Seitenleiste: sofort aus dem letzten Stand, dann frisch vom Server
     paintStreaks();
     loadRewards().catch(() => { /* ohne Serien weiter */ });
   }
+  updateCoachWidget(navKey);
   document.querySelectorAll('[data-nav]').forEach((a) => {
     if (a.dataset.nav === navKey) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
@@ -101,12 +105,14 @@ export function mountPage(navKey, content) {
 /** Nach Theme-Wechsel oder Profiländerung den Rahmen neu aufbauen. */
 export function resetShell() {
   destroyCharts();
+  destroyCoachWidget();
   render($('#app'), '');
 }
 
 /** Ganzseitige Ansicht ohne Navigation (Anmeldung). */
 export function mountFullPage(content) {
   destroyCharts();
+  destroyCoachWidget();
   render($('#app'), content);
   window.scrollTo(0, 0);
   return $('#app');

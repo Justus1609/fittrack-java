@@ -1050,6 +1050,84 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.4); }
 .coach-input .textarea { min-height: 40px; max-height: 160px; resize: none; padding: 8px 12px; }
 .coach-input .btn { width: 40px; height: 40px; flex: none; }
 .coach-foot { padding: 0 20px 12px; }
+.coach-body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+
+/* Gesicht des Coaches: zweites Bild (Mund offen) blinkt unregelmäßig ein, solange eine Antwort hereinkommt */
+.coach-face { position: relative; display: inline-block; flex: none; width: 44px; height: 44px; border-radius: 50%; overflow: hidden; background: var(--brand); }
+.coach-face img { position: absolute; inset: 0; width: 100%; height: 100%; }
+.coach-face .coach-face-talk { opacity: 0; }
+.coach-face.is-talking .coach-face-talk { animation: coach-talk 0.9s steps(1, end) infinite; }
+.coach-face-sm { width: 36px; height: 36px; }
+.coach-face-lg { width: 56px; height: 56px; }
+.coach-face-fab { width: 100%; height: 100%; }
+@keyframes coach-talk {
+  0% { opacity: 1; } 14% { opacity: 0; } 25% { opacity: 1; } 42% { opacity: 0; }
+  50% { opacity: 1; } 68% { opacity: 0; } 78% { opacity: 1; } 90% { opacity: 0; }
+}
+
+/* Chat-Fenster unten rechts */
+.coach-fab {
+  position: fixed; right: 20px; bottom: 20px; z-index: 40;
+  width: 60px; height: 60px; padding: 0; border-radius: 50%;
+  border: 2px solid var(--brand-edge); background: var(--brand); cursor: pointer;
+  box-shadow: var(--shadow-pop);
+  transition: scale var(--spring-snappy-dur) var(--spring-snappy);
+}
+.coach-fab:hover { scale: 1.05; }
+.coach-fab:active { scale: 0.96; }
+.coach-fab:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+.coach-fab-close {
+  position: absolute; inset: 0; display: grid; place-items: center; border-radius: 50%;
+  background: var(--ink); color: var(--ink-contrast); opacity: 0;
+  transition: opacity 150ms ease-out;
+}
+.coach-widget.is-open .coach-fab-close { opacity: 1; }
+.coach-panel {
+  position: fixed; right: 20px; bottom: 92px; z-index: 40;
+  width: min(380px, calc(100vw - 24px)); height: min(600px, calc(100dvh - 120px));
+  display: flex; flex-direction: column; overflow: hidden;
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: var(--shadow-pop);
+  transform-origin: bottom right;
+  animation: coach-pop var(--spring-dur) var(--spring);
+}
+@keyframes coach-pop { from { opacity: 0; scale: 0.92; translate: 0 var(--rise); } }
+.coach-panel-head { display: flex; align-items: center; gap: 10px; padding: 10px 8px 10px 12px; border-bottom: 1px solid var(--border); }
+.coach-panel-title { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 1.25; }
+.coach-panel .coach-log { flex: 1; min-height: 0; max-height: none; padding: 14px; }
+.coach-panel .coach-input { padding: 10px 12px; }
+.coach-panel .coach-foot { padding: 0 12px 10px; }
+.coach-panel .msg { max-width: 88%; }
+.coach-panel .coach-suggestions .btn { white-space: normal; text-align: left; height: auto; padding-block: 6px; }
+.coach-panel-loading { display: grid; place-items: center; flex: 1; }
+.coach-panel-locked { padding: 16px; overflow-y: auto; }
+.coach-hello { gap: 10px; }
+.coach-hello-art { width: 132px; height: auto; border-radius: var(--radius); }
+.coach-hello p { margin: 0; }
+
+@media (max-width: 900px) {
+  .coach-fab { right: 16px; bottom: calc(76px + env(safe-area-inset-bottom)); width: 56px; height: 56px; }
+  .coach-panel { right: 12px; bottom: calc(144px + env(safe-area-inset-bottom)); height: min(560px, calc(100dvh - 170px)); }
+}
+@media (max-width: 600px) {
+  /* Auf dem Handy fast bildschirmfüllend; geschlossen wird über das X im Kopf */
+  .coach-panel {
+    left: 8px; right: 8px; width: auto; height: auto;
+    top: calc(8px + env(safe-area-inset-top)); bottom: calc(72px + env(safe-area-inset-bottom));
+    transform-origin: bottom center;
+  }
+  .coach-widget.is-open .coach-fab { display: none; }
+}
+/* Meldungen erscheinen über dem Chat-Knopf statt darauf */
+body:has(.coach-widget:not([hidden])) .toasts { bottom: 92px; }
+@media (max-width: 900px) {
+  body:has(.coach-widget:not([hidden])) .toasts { bottom: calc(144px + env(safe-area-inset-bottom)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .coach-face.is-talking .coach-face-talk { animation: none; }
+  .coach-panel { animation: fade-in 150ms ease-out; }
+  .coach-fab:hover, .coach-fab:active { scale: none; }
+}
 
 /* ------------------------------------------------------------------ 6. Responsive & Barrierefreiheit */
 @media (max-width: 1180px) {
@@ -1202,7 +1280,7 @@ summary .explain-btn { vertical-align: middle; }
 .print-plan { display: none; }
 
 @media print {
-  .sidebar, .mobile-bar, .page-actions, .toasts, .tour { display: none !important; }
+  .sidebar, .mobile-bar, .page-actions, .toasts, .tour, .coach-widget { display: none !important; }
   .app { display: block; }
   .main { padding: 0; }
   .card { break-inside: avoid; }

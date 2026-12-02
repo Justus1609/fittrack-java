@@ -8,6 +8,7 @@ import { state, resetState } from './lib/state.js';
 import { navigate, resolve, route, setGuard, startRouter } from './lib/router.js';
 import { initTheme } from './lib/theme.js';
 import { resetShell } from './ui/layout.js';
+import { resetCoachChat } from './ui/coach-chat.js';
 import { loginPage, registerPage } from './pages/auth.js';
 import { dashboardPage } from './pages/dashboard.js';
 import { trainingPage, planPage } from './pages/training.js';
@@ -48,6 +49,7 @@ setGuard((options) => {
 
 onUnauthorized(() => {
   clearOffline();
+  resetCoachChat();
   resetState();
   resetShell();
   navigate('/login');
